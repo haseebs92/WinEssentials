@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; cursor: crosshair; user-select: none; font: 13px "Segoe UI", sans-serif; }
+  #bg { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+  #dim { position: fixed; inset: 0; background: rgba(5, 10, 25, .45); }
+  #sel { position: fixed; display: none; border: 2px solid #3b82f6; box-shadow: 0 0 0 9999px rgba(5, 10, 25, .45), 0 0 18px rgba(59, 130, 246, .7); }
+  #size { position: absolute; top: -28px; left: -2px; background: #1e293b; color: #e2e8f0; padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
+  #tip { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgba(20, 28, 45, .92); color: #e2e8f0;
+         padding: 10px 18px; border-radius: 10px; border: 1px solid rgba(96, 165, 250, .35); pointer-events: none; }
+</style>
+</head>
+<body>
+<img id="bg">
+<div id="dim"></div>
+<div id="sel"><span id="size"></span></div>
+<div id="tip">Drag to select an area &nbsp;·&nbsp; Esc to cancel</div>
+<script>
+  const bg = document.getElementById('bg'), sel = document.getElementById('sel'), dim = document.getElementById('dim'), size = document.getElementById('size');
+  let start = null, rect = null;
+  api.on('img', url => { bg.onload = () => api.send('capture-ready'); bg.src = url; });
+
+  addEventListener('mousedown', e => { start = { x: e.clientX, y: e.clientY }; });
+  addEventListener('mousemove', e => {
+    if (!start) return;
+    const x = Math.min(start.x, e.clientX), y = Math.min(start.y, e.clientY);
+    rect = { x, y, w: Math.abs(e.clientX - start.x), h: Math.abs(e.clientY - start.y) };
+    Object.assign(sel.style, { display: 'block', left: x + 'px', top: y + 'px', width: rect.w + 'px', height: rect.h + 'px' });
+    dim.style.display = 'none';
+    size.textContent = `${Math.round(rect.w)} × ${Math.round(rect.h)}`;
+  });
+  addEventListener('mouseup', () => {
+    if (rect && rect.w > 2 && rect.h > 2) return api.send('capture-done', rect);
+    start = rect = null; sel.style.display = 'none'; dim.style.display = '';
+  });
+  addEventListener('keydown', e => { if (e.key === 'Escape') api.send('capture-done', null); });
+</script>
+</body>
+</html>

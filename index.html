@@ -1,0 +1,385 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --accent: #3b82f6; --accent2: #60a5fa; --text: #e6edf7; --muted: #94a3b8; --card: rgba(255,255,255,.045); --line: rgba(148,175,220,.16); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font: 14px "Segoe UI", system-ui, sans-serif; color: var(--text); user-select: none; }
+  svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+
+  #panel { position: absolute; inset: 12px; display: grid; border-radius: 16px; overflow: hidden;
+           background: linear-gradient(160deg, rgba(30,41,62,.97), rgba(17,24,39,.97));
+           border: 1px solid rgba(96,165,250,.35);
+           box-shadow: 0 0 0 1px rgba(59,130,246,.25), 0 0 22px rgba(59,130,246,.35), 0 12px 30px rgba(0,0,0,.45); }
+  .ib { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; color: #cbd5e1; transition: .15s; }
+  .ib:hover { background: rgba(255,255,255,.08); color: #fff; }
+  .ib.on { color: var(--accent2); }
+
+  /* nav (clipboard / screenshot) */
+  #side { display: flex; gap: 14px; align-items: center; }
+  .nav { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 12px; color: #cbd5e1; position: relative; transition: .15s; }
+  .nav:hover { background: rgba(255,255,255,.07); }
+  .nav.on { background: linear-gradient(180deg, rgba(59,130,246,.55), rgba(37,99,235,.4)); color: #fff; box-shadow: inset 0 0 0 1px rgba(147,197,253,.4); }
+  .nav svg { width: 24px; height: 24px; }
+
+  #head { display: flex; align-items: center; gap: 4px; }
+  #title { display: flex; align-items: center; gap: 12px; flex: 1; font-size: 22px; font-weight: 600; }
+  #title svg { width: 26px; height: 26px; }
+
+  #search { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 12px 0 14px; border-radius: 12px;
+            background: rgba(255,255,255,.06); border: 1px solid var(--line); color: var(--muted); }
+  #search:focus-within { border-color: rgba(96,165,250,.6); }
+  #q { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 15px; }
+  #q::placeholder { color: var(--muted); }
+  kbd { font: 11px "Segoe UI"; padding: 3px 7px; border-radius: 6px; background: rgba(255,255,255,.08); border: 1px solid var(--line); color: #cbd5e1; }
+
+  #chips { display: flex; gap: 6px; }
+  .chip { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px; border-radius: 10px; color: #cbd5e1; position: relative; }
+  .chip:hover { background: rgba(255,255,255,.06); }
+  .chip.on { color: #fff; background: rgba(59,130,246,.22); }
+  .chip.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 3px; border-radius: 3px; background: var(--accent); }
+
+  #list { overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.3) transparent; }
+  .card { position: relative; border-radius: 12px; background: var(--card); border: 1px solid var(--line); cursor: pointer; overflow: hidden; transition: .15s; flex: none; }
+  .card:hover { border-color: rgba(96,165,250,.55); background: rgba(255,255,255,.07); }
+  .card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .card.image { height: 110px; }
+  .card.text { padding: 12px 40px 12px 14px; white-space: pre-wrap; word-break: break-word; line-height: 1.45; max-height: 124px; }
+  .card.text .body { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+  .card.link, .card.file { display: flex; align-items: center; gap: 12px; padding: 14px 40px 14px 14px; min-height: 58px; }
+  .card.file > svg { width: 30px; height: 30px; }
+  .card .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .sub { color: var(--muted); font-size: 13px; }
+  .badge { position: absolute; left: 10px; bottom: 10px; width: 32px; height: 28px; display: grid; place-items: center; border-radius: 7px; background: rgba(15,23,42,.7); }
+  .more { position: absolute; right: 6px; top: 8px; width: 26px; height: 30px; display: grid; place-items: center; border-radius: 6px; color: #cbd5e1; }
+  .more:hover { background: rgba(255,255,255,.12); }
+  .card.image .more { background: rgba(15,23,42,.55); }
+  .pin { position: absolute; right: 34px; top: 12px; color: var(--accent2); }
+  .pin svg { width: 18px; height: 18px; fill: currentColor; }
+  .dash { border: 1.5px dashed rgba(148,175,220,.4); border-radius: 12px; color: #cbd5e1; display: flex; align-items: center; justify-content: center; gap: 10px; flex: none; }
+  .dash:hover { border-color: var(--accent2); color: #fff; background: rgba(59,130,246,.08); }
+  .empty { color: var(--muted); text-align: center; padding: 30px 10px; flex: 1; align-self: center; }
+
+  /* ---------- right layout ---------- */
+  body.right #panel { grid-template-columns: 76px 1fr; grid-template-rows: auto auto auto 1fr;
+                      grid-template-areas: "side head" "side search" "side chips" "side list"; }
+  body.right #side { grid-area: side; flex-direction: column; padding: 52px 0 18px; background: rgba(0,0,0,.18); border-right: 1px solid var(--line); }
+  body.right .grow { flex: 1; }
+  body.right #head { grid-area: head; padding: 26px 16px 18px 22px; }
+  body.right #search { grid-area: search; margin: 0 16px 14px; }
+  body.right #chips { grid-area: chips; margin: 0 16px 14px; justify-content: space-between; }
+  body.right .chip:not(.on) span { display: none; }
+  body.right #list { grid-area: list; display: flex; flex-direction: column; gap: 10px; padding: 0 16px 18px; }
+  body.right .dash { min-height: 52px; }
+
+  /* ---------- top layout ---------- */
+  body.top #panel { grid-template-columns: auto 1fr auto; grid-template-rows: auto auto 1fr;
+                    grid-template-areas: "side search head" "chips chips chips" "list list list"; }
+  body.top #side { grid-area: side; padding: 14px 6px 10px 16px; gap: 6px; }
+  body.top .grow, body.top #collapse, body.top #title { display: none; }
+  body.top #head { grid-area: head; padding: 14px 14px 10px 8px; }
+  body.top #search { grid-area: search; margin: 14px 6px 10px 10px; }
+  body.top #chips { grid-area: chips; padding: 6px 16px 10px; border-top: 1px solid var(--line); }
+  body.top #list { grid-area: list; display: flex; gap: 14px; padding: 2px 18px 16px; overflow-y: hidden; }
+  body.top .card { width: 160px; height: 128px; }
+  body.top .card.text { max-height: none; }
+  body.top .card.link, body.top .card.file { flex-direction: column; align-items: flex-start; justify-content: center; }
+  body.top .card .ell { max-width: 100%; }
+  body.top .dash { width: 160px; height: 128px; flex-direction: column; }
+
+  /* show/hide: opacity+transform only (GPU composited) */
+  #panel { will-change: transform, opacity; transition: transform .2s cubic-bezier(.2,.8,.2,1), opacity .16s ease-out; }
+  body.right #panel.out { transform: translateX(36px); opacity: 0; }
+  body.top #panel.out { transform: translateY(-36px); opacity: 0; }
+  #panel.instant { transition: none; }
+
+  /* drag & drop */
+  #panel.drop::after { content: "Drop to add"; position: absolute; inset: 8px; border: 2px dashed var(--accent2); border-radius: 14px;
+                       background: rgba(59,130,246,.14); display: grid; place-items: center; font-size: 18px; color: #fff; z-index: 7; pointer-events: none; }
+
+  /* search results */
+  .card.res { display: flex; align-items: center; gap: 12px; padding: 9px 12px; min-height: 52px; }
+  .card.res.sel { border-color: var(--accent); background: rgba(59,130,246,.18); }
+  .card.res .ico { width: 30px; height: 30px; display: grid; place-items: center; flex: none; border-radius: 8px; }
+  .card.res .ico img { width: 30px; height: 30px; object-fit: contain; }
+  .card.res .ico.letter { color: #fff; font-weight: 600; font-size: 15px; }
+  .sect { display: flex; align-items: center; gap: 8px; color: var(--accent2); font-size: 12px; font-weight: 600; letter-spacing: .06em;
+          text-transform: uppercase; padding: 8px 4px 0; flex: none; }
+  .sect svg { width: 15px; height: 15px; }
+  body.top .sect { writing-mode: vertical-rl; transform: rotate(180deg); padding: 0 2px; justify-content: center; }
+  .card.res .meta { min-width: 0; flex: 1; }
+  .card.res .tag { font-size: 11px; color: var(--accent2); background: rgba(59,130,246,.15); padding: 2px 7px; border-radius: 6px; flex: none; }
+  body.top .card.res { width: 260px; height: 128px; flex-direction: column; justify-content: center; text-align: center; }
+  body.top .card.res .meta { width: 100%; flex: none; }
+  .status { color: var(--muted); font-size: 12.5px; padding: 2px 4px; flex: none; }
+
+  /* settings */
+  #settings { position: absolute; inset: 0; background: rgba(8,12,22,.6); display: grid; place-items: center; z-index: 5; }
+  #settings[hidden] { display: none; }
+  .sheet { width: min(360px, 92%); background: #1b2436; border: 1px solid rgba(96,165,250,.35); border-radius: 14px; padding: 18px 20px; display: grid; gap: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+  .sheet h2 { margin: 0; font-size: 18px; }
+  .sheet label { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #cbd5e1; }
+  .sheet input[type=number], .sheet select { width: 130px; height: 34px; padding: 0 10px; border-radius: 8px; background: rgba(255,255,255,.07); color: var(--text); border: 1px solid var(--line); font: inherit; }
+  .sheet select option { background: #1b2436; }
+  .sheet input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12.5px; }
+  .row { display: flex; gap: 10px; justify-content: flex-end; }
+  .btn { height: 34px; padding: 0 14px; border-radius: 8px; background: rgba(255,255,255,.08); }
+  .btn:hover { background: rgba(255,255,255,.14); }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .upd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+  #uText { color: #cbd5e1; font-size: 13px; }
+  .btn.danger { color: #fca5a5; margin-right: auto; }
+
+  #toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); background: #2563eb; color: #fff; padding: 8px 16px; border-radius: 9px; opacity: 0; transition: .2s; pointer-events: none; z-index: 6; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body class="right">
+<div id="panel" class="out instant">
+  <aside id="side">
+    <button class="nav" data-view="clip" title="Clipboard (Alt+C)"></button>
+    <button class="nav" data-view="shot" title="Screenshots (Alt+S to capture)"></button>
+    <button class="nav" data-view="search" title="Search apps & files (Alt+Space)"></button>
+    <div class="grow"></div>
+    <button class="ib" id="collapse" title="Hide"></button>
+  </aside>
+  <div id="head">
+    <div id="title"></div>
+    <button class="ib" id="keep" title="Keep panel open"></button>
+    <button class="ib" id="gear" title="Settings"></button>
+    <button class="ib" id="close" title="Hide"></button>
+  </div>
+  <label id="search"><span id="sIco"></span><input id="q" placeholder="Search clipboard..."><kbd>Ctrl + F</kbd></label>
+  <div id="chips"></div>
+  <div id="list"></div>
+
+  <div id="settings" hidden>
+    <div class="sheet">
+      <h2>Settings</h2>
+      <label>History limit <input type="number" id="sMax" min="1" max="500"></label>
+      <label>Panel position
+        <select id="sPos"><option value="right">Right side</option><option value="top">Top</option></select>
+      </label>
+      <label>Show when mouse touches the screen edge <input type="checkbox" id="sHover"></label>
+      <label>Launch at Windows startup <input type="checkbox" id="sStart"></label>
+      <div class="hint">Pinned items don't count toward the limit. Hotkeys: Alt+C clipboard · Alt+S screenshot · Alt+Space search</div>
+      <div class="upd"><span id="uText">Version</span><button class="btn" id="uBtn">Check for updates</button></div>
+      <div class="row">
+        <button class="btn danger" id="sClear">Clear history</button>
+        <button class="btn primary" id="sDone">Done</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast">Copied</div>
+</div>
+
+<script>
+const P = {
+  clip: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
+  shot: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="8" width="10" height="8" rx="1.5"/>',
+  search: '<circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.3-4.3"/>',
+  pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  all: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
+  text: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M16 13H8M16 17H8M10 9H8"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  file: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  more: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  collapse: '<path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/>',
+};
+const ico = n => `<svg viewBox="0 0 24 24">${P[n]}</svg>`;
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fileUrl = p => 'file:///' + encodeURI(p.replace(/\\/g, '/')).replace(/#/g, '%23');
+const fmtSize = b => b > 1e6 ? (b / 1048576).toFixed(1) + ' MB' : b > 1e3 ? Math.round(b / 1024) + ' KB' : b + ' B';
+
+const FILTERS = [['all', 'All'], ['image', 'Images'], ['text', 'Text'], ['link', 'Links'], ['file', 'Files'], ['pinned', 'Pinned']];
+let D = null, view = 'clip', filter = 'all', keep = false;
+
+document.querySelectorAll('.nav').forEach(b => {
+  b.innerHTML = ico(b.dataset.view === 'search' ? 'search' : b.dataset.view);
+  b.onclick = () => setView(b.dataset.view);
+});
+function setView(v) {
+  if (v !== view) { view = v; $('q').value = ''; }
+  render();
+  if (view === 'search') { runSearch(); $('q').focus(); }
+}
+$('collapse').innerHTML = ico('collapse');
+$('keep').innerHTML = ico('pin'); $('gear').innerHTML = ico('gear'); $('close').innerHTML = ico('x'); $('sIco').innerHTML = ico('search');
+$('chips').innerHTML = FILTERS.map(([k, l]) => `<button class="chip" data-f="${k}">${ico(k === 'pinned' ? 'pin' : k)}<span>${l}</span></button>`).join('');
+$('chips').onclick = e => { const c = e.target.closest('.chip'); if (c) { filter = c.dataset.f; render(); } };
+$('collapse').onclick = $('close').onclick = () => api.send('hide');
+$('keep').onclick = () => { keep = !keep; $('keep').classList.toggle('on', keep); api.send('keepOpen', keep); };
+$('q').oninput = () => view === 'search' ? runSearch() : render();
+addEventListener('focus', () => { if (view === 'search') $('q').focus(); });
+
+$('gear').onclick = () => {
+  $('sMax').value = D.settings.max; $('sPos').value = D.settings.position; $('sStart').checked = D.settings.startup; $('sHover').checked = D.settings.hover;
+  $('settings').hidden = false;
+};
+$('sMax').onchange = () => api.send('settings', { max: $('sMax').value });
+$('sPos').onchange = () => api.send('settings', { position: $('sPos').value });
+$('sHover').onchange = () => api.send('settings', { hover: $('sHover').checked });
+$('sStart').onchange = () => api.send('settings', { startup: $('sStart').checked });
+$('sClear').onclick = () => { if (confirm('Clear all unpinned clipboard history?')) api.send('clear'); };
+// ---------- updates ----------
+let U = {};
+function drawUpdate(u) {
+  U = u;
+  const t = { dev: 'updates run in the installed app', checking: 'checking…', latest: 'up to date',
+    downloading: `downloading v${u.next}… ${u.percent || 0}%`, ready: `v${u.next} ready to install`, error: 'update check failed' }[u.state];
+  $('uText').textContent = `Version ${u.version}` + (t ? ` · ${t}` : '');
+  $('uText').title = u.message || '';
+  $('uBtn').textContent = u.state === 'ready' ? 'Restart to update' : 'Check for updates';
+  $('uBtn').disabled = ['dev', 'checking', 'downloading'].includes(u.state);
+}
+api.invoke('update-state').then(drawUpdate);
+api.on('update', drawUpdate);
+$('uBtn').onclick = () => api.send(U.state === 'ready' ? 'install-update' : 'check-update');
+$('sDone').onclick = () => { $('settings').hidden = true; };
+
+addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('q').focus(); $('q').select(); }
+  if (e.key === 'Escape') $('settings').hidden ? api.send('hide') : ($('settings').hidden = true);
+  if (view === 'search' && found.length) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
+      document.querySelectorAll('.res').forEach((r, i) => r.classList.toggle('sel', i === sel));
+      document.querySelector('.res.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    if (e.key === 'Enter') api.send('open', found[sel]);
+  }
+});
+
+// ---------- fast search ----------
+let found = [], sel = 0, findSeq = 0, info = null;
+async function runSearch() {
+  const my = ++findSeq, t = performance.now();
+  const r = await api.invoke('find', $('q').value.trim());
+  if (my !== findSeq) return; // a newer keystroke already went out
+  found = r.results; sel = 0; info = { ...r, ms: Math.round(performance.now() - t) };
+  drawSearch();
+}
+function drawSearch() {
+  const q = $('q').value.trim();
+  const nApps = found.filter(f => f.kind === 'app').length, nFiles = found.length - nApps;
+  const status = !info ? 'Loading…' : q ? `${nApps} apps · ${nFiles} files · ${info.ms} ms`
+    : `${info.apps} apps · ${info.files.toLocaleString()} files indexed${info.ready ? '' : ' (indexing…)'}`;
+  const row = (it, i) => `
+    <div class="card res${i === sel ? ' sel' : ''}" data-i="${i}" title="${esc(it.path || it.name)}">
+      <span class="ico" data-i="${i}" data-name="${esc(it.name)}"></span>
+      <div class="meta"><div class="ell">${esc(it.name)}</div><div class="sub ell">${it.kind === 'app' ? 'Application' : esc(it.path)}</div></div>
+    </div>`;
+  // found is already apps-first, so section order matches keyboard order
+  let html = `<div class="status">${status}</div>`;
+  if (nApps) html += `<div class="sect">${ico('all')}Applications</div>` + found.slice(0, nApps).map((it, i) => row(it, i)).join('');
+  if (nFiles) html += `<div class="sect">${ico('file')}Files</div>` + found.slice(nApps).map((it, i) => row(it, i + nApps)).join('');
+  $('list').innerHTML = html;
+  $('list').querySelectorAll('.res .ico').forEach(el => {
+    const it = found[el.dataset.i];
+    const letter = () => { el.textContent = (it.name.match(/[a-z0-9]/i) || ['?'])[0].toUpperCase(); el.classList.add('letter');
+      el.style.background = `hsl(${[...it.name].reduce((h, c) => h * 31 + c.charCodeAt(0) >>> 0, 7) % 360} 55% 42%)`; };
+    if (!it.icon && !it.shell) return letter();
+    api.invoke('icon', { icon: it.icon || '', shell: it.shell || '' }).then(u => { if (u) el.innerHTML = `<img src="${u}">`; else letter(); });
+  });
+}
+
+// ---------- drag & drop into the panel ----------
+addEventListener('dragover', e => { e.preventDefault(); $('panel').classList.add('drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('panel').classList.remove('drop'); });
+addEventListener('drop', e => {
+  e.preventDefault();
+  $('panel').classList.remove('drop');
+  const dt = e.dataTransfer;
+  const files = [...dt.files].map(f => api.pathOf(f)).filter(Boolean);
+  const imgUrl = (dt.getData('text/html').match(/<img[^>]+src="([^"]+)"/i) || [])[1] || '';
+  const text = dt.getData('text/plain') || (dt.getData('text/uri-list').split('\n').find(l => l && !l.startsWith('#')) || '');
+  if (!files.length && !imgUrl && !text.trim()) return;
+  api.send('drop', { files, text, imgUrl: imgUrl.replace(/&amp;/g, '&'), toShots: view === 'shot' });
+  if (view === 'search') setView('clip');
+  toast('Added');
+});
+
+function toast(msg) {
+  $('toast').textContent = msg; $('toast').classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').classList.remove('show'), 900);
+}
+
+function card(it, list) {
+  const pin = it.pinned ? `<span class="pin">${ico('pin')}</span>` : '';
+  const more = `<button class="more" data-more>${ico('more')}</button>`;
+  let inner;
+  if (it.kind === 'image') inner = `<img src="${fileUrl(it.img)}" loading="lazy"><span class="badge">${ico('image')}</span>`;
+  else if (it.kind === 'text') inner = `<div class="body">${esc(it.text)}</div>`;
+  else if (it.kind === 'link') inner = `${ico('link')}<div class="ell">${esc(it.text.trim())}</div>`;
+  else inner = `${ico('text')}<div style="min-width:0"><div class="ell">${esc(it.name)}</div><div class="sub">${fmtSize(it.size)}</div></div>`;
+  return `<div class="card ${it.kind}" data-id="${it.id}" data-list="${list}" title="Click to copy">${inner}${pin}${more}</div>`;
+}
+
+function render() {
+  if (!D) return;
+  document.body.className = D.settings.position;
+  document.querySelectorAll('.nav').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+  document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.f === filter));
+  const shots = view === 'shot', search = view === 'search';
+  $('chips').style.display = view === 'clip' ? '' : 'none';
+  $('title').innerHTML = ico(search ? 'search' : shots ? 'shot' : 'clip') + (search ? 'Search' : shots ? 'Screenshots' : 'Clipboard');
+  $('q').placeholder = search ? 'Search apps & files...' : shots ? 'Search screenshots...' : 'Search clipboard...';
+  if (search) return drawSearch();
+
+  const list = shots ? 'shots' : 'clips';
+  const q = $('q').value.trim().toLowerCase();
+  let items = D[list].filter(it =>
+    (shots || filter === 'all' || (filter === 'pinned' ? it.pinned : it.kind === filter)) &&
+    (!q || (it.text || it.name || '').toLowerCase().includes(q)));
+  items = [...items.filter(i => i.pinned), ...items.filter(i => !i.pinned)];
+
+  let html = items.map(it => card(it, list)).join('');
+  if (shots) html = `<button class="dash" id="newShot">${ico('plus')}New Screenshot</button>` + html;
+  else if (filter === 'pinned') html += `<button class="dash" id="pinMore">${ico('plus')}Pin More Items</button>`;
+  if (!items.length) html += `<div class="empty">${shots ? 'Select an area of the screen to capture it.' : q ? 'No matches.' : 'Nothing here yet. Copy something!'}</div>`;
+  $('list').innerHTML = html;
+}
+
+$('list').onclick = e => {
+  const r = e.target.closest('.res');
+  if (r) return api.send('open', found[r.dataset.i]);
+  if (e.target.closest('#newShot')) return api.send('capture');
+  if (e.target.closest('#pinMore')) { filter = 'all'; toast('Use ⋮ → Pin on any item'); return render(); }
+  const c = e.target.closest('.card');
+  if (!c) return;
+  const ref = { id: c.dataset.id, list: c.dataset.list };
+  if (e.target.closest('[data-more]')) return api.send('menu', ref);
+  api.send('copy', ref); toast('Copied');
+};
+$('list').oncontextmenu = e => {
+  const r = e.target.closest('.res');
+  if (r) return found[r.dataset.i].path && api.send('reveal', found[r.dataset.i].path);
+  const c = e.target.closest('.card'); if (c) api.send('menu', { id: c.dataset.id, list: c.dataset.list }); };
+// mouse wheel scrolls the horizontal strip in top mode
+$('list').onwheel = e => { if (document.body.className === 'top' && !e.shiftKey) { $('list').scrollLeft += e.deltaY; e.preventDefault(); } };
+
+api.invoke('state').then(d => { D = d; render(); });
+api.on('data', d => { D = d; render(); });
+api.on('shown', ({ view: v, focus }) => {
+  if (v && v !== view) { view = v; $('q').value = ''; }
+  render();
+  if (view === 'search') runSearch();
+  const p = $('panel');
+  p.classList.remove('instant');
+  requestAnimationFrame(() => p.classList.remove('out'));
+  if (focus) setTimeout(() => { $('q').focus(); $('q').select(); }, 30);
+});
+api.on('hiding', () => $('panel').classList.add('out'));
+</script>
+</body>
+</html>

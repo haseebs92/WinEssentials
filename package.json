@@ -1,0 +1,45 @@
+{
+  "name": "clipboard-panel",
+  "productName": "Clipboard Panel",
+  "version": "1.0.0",
+  "description": "Edge-hover clipboard history and region screenshot panel",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never",
+    "release": "electron-builder --win nsis --publish always"
+  },
+  "build": {
+    "appId": "local.clipboardpanel",
+    "productName": "Clipboard Panel",
+    "files": [
+      "**/*",
+      "!dist/**",
+      "!README.md"
+    ],
+    "asarUnpack": [
+      "indexer.js"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Clipboard-Panel-Setup-${version}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "YOUR_GITHUB_USERNAME",
+      "repo": "WinEssentials",
+      "releaseType": "release"
+    }
+  },
+  "devDependencies": {
+    "electron": "^38.8.6",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}
