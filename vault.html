@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
+<title>Passwords</title>
+<link rel="stylesheet" href="vault.css">
+</head>
+<body>
+<header id="titlebar">
+  <div class="brand"><span class="logo" data-icon="shield"></span>Passwords</div>
+  <div class="tb-actions">
+    <button class="tb-btn" id="tbGen" title="Password generator (Ctrl+G)" data-icon="dice"></button>
+    <button class="tb-btn" id="tbHelp" title="Keyboard shortcuts (?)" data-icon="keyboard"></button>
+    <button class="tb-btn" id="tbSettings" title="Settings" data-icon="gear"></button>
+    <button class="tb-btn" id="tbLock" title="Lock (Ctrl+L)" data-icon="lock" hidden></button>
+  </div>
+</header>
+
+<section id="lockscreen" hidden>
+  <form class="lock-card" id="lockForm" autocomplete="off">
+    <div class="lock-icon" data-icon="shield"></div>
+    <h1 id="lockTitle">Unlock your vault</h1>
+    <p class="muted" id="lockText"></p>
+    <input type="password" id="lp1" class="field" placeholder="Master password" autocomplete="current-password" spellcheck="false">
+    <div id="lpStrength" class="strength" hidden><div class="bars"><i></i><i></i><i></i><i></i></div><span></span></div>
+    <input type="password" id="lp2" class="field" placeholder="Confirm master password" autocomplete="new-password" spellcheck="false" hidden>
+    <div class="err" id="lockErr" role="alert"></div>
+    <button class="btn primary big" id="lockBtn" type="submit">Unlock</button>
+    <p class="fine" id="lockFine"></p>
+  </form>
+</section>
+
+<div id="app" hidden>
+  <nav id="sidebar" aria-label="Vault sections"></nav>
+  <section id="listcol">
+    <div class="searchbar">
+      <label class="search"><span data-icon="search"></span><input id="q" placeholder="Search vault" spellcheck="false" autocomplete="off"><kbd>Ctrl F</kbd></label>
+      <button class="btn primary icon-btn" id="newBtn" title="New item (Ctrl+N)" data-icon="plus"></button>
+    </div>
+    <div class="listhead"><span id="listTitle">All items</span>
+      <select id="sort" title="Sort">
+        <option value="title">A–Z</option><option value="updated">Recently edited</option><option value="used">Recently used</option>
+      </select>
+    </div>
+    <div id="items" role="listbox" tabindex="0" aria-label="Items"></div>
+  </section>
+  <main id="detail" aria-live="polite"></main>
+</div>
+
+<div id="modals"></div>
+<div id="toasts" aria-live="polite"></div>
+<script src="vault-schema.js"></script>
+<script src="vault-app.js"></script>
+</body>
+</html>

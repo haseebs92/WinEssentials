@@ -1,21 +1,21 @@
-const { app, BrowserWindow, clipboard, screen, ipcMain, desktopCapturer, Menu, Tray, nativeImage, nativeTheme, globalShortcut, shell, net, powerMonitor } = require('electron');
+const { app, BrowserWindow, clipboard, screen, ipcMain, desktopCapturer, Menu, Tray, nativeImage, nativeTheme, globalShortcut, shell, net, powerMonitor, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const { autoUpdater } = require('electron-updater');
-const { Vault, generate } = require('./vault');
+const { createVaultService } = require('./vault-service');
 const { execFile, spawn } = require('child_process');
 
 if (!app.requestSingleInstanceLock()) app.quit();
-nativeTheme.themeSource = 'dark';
+
 
 const dir = app.getPath('userData');
 const imgDir = path.join(dir, 'img');
 const dataFile = path.join(dir, 'data.json');
 fs.mkdirSync(imgDir, { recursive: true });
 
-const data = { settings: { max: 30, position: 'right', startup: true, hover: true, vaultLock: 5 }, clips: [], shots: [] };
+const data = { settings: { max: 30, position: 'right', startup: true, hover: true, vaultLock: 5, clipClear: 30, theme: 'system', vaultProtect: true }, clips: [], shots: [] };
 try {
   const saved = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
   Object.assign(data.settings, saved.settings);
@@ -23,6 +23,7 @@ try {
   data.shots = saved.shots || [];
 } catch {}
 
+nativeTheme.themeSource = ['dark', 'light'].includes(data.settings.theme) ? data.settings.theme : 'system';
 let secretOnClipboard = null;
 let win, tray, keepOpen = false, sticky = false, capturing = false, menuOpen = false, outsideSince = 0, lastKey = null, hideTimer = null;
 
@@ -471,23 +472,9 @@ function trayIcon() {
 
 ipcMain.handle('state', () => data);
 
-// ---------- password vault (encryption lives in vault.js) ----------
-const vault = new Vault(path.join(dir, 'vault.json'));
-let vaultTimer;
-function lockVault() {
-  clearTimeout(vaultTimer);
-  if (!vault.unlocked) return;
-  vault.lock();
-  win?.webContents.send('vault-locked');
-}
-function touchVault() { // auto-lock after N idle minutes
-  clearTimeout(vaultTimer);
-  if (vault.unlocked) vaultTimer = setTimeout(lockVault, data.settings.vaultLock * 60000);
-}
-const publicItems = () => vault.data.items.map(({ password, ...rest }) => ({ ...rest, hasPassword: !!password }));
-
+// ---------- password vault (crypto: vault.js, rules: vault-service.js, model: vault-schema.js) ----------
 // Copies a secret: kept out of our history (lastKey), out of Windows' Win+V history and cloud
-// clipboard (exclusion formats via .NET; Electron can't set them alongside text), and cleared after 30s.
+// clipboard (exclusion formats via .NET; Electron can't set them alongside text), and cleared after N seconds (Settings).
 const SECRET_COPY_PS = String.raw`
 Add-Type -AssemblyName System.Windows.Forms
 $t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()))
@@ -500,85 +487,39 @@ foreach ($f in 'ExcludeClipboardContentFromMonitorProcessing', 'CanIncludeInClip
 `;
 let clearTimer;
 // Checked by poll() itself, not via lastKey: the copy lands asynchronously, so poll may run in between.
-function copySecret(v) {
+function copySecret(v, seconds = 30) {
   secretOnClipboard = v;
   const ps = execFile('powershell.exe', ['-NoProfile', '-STA', '-Command', SECRET_COPY_PS], { windowsHide: true },
     err => { if (err) clipboard.writeText(v); });
   ps.stdin.end(Buffer.from(v, 'utf8').toString('base64')); // via stdin: never on a command line
   clearTimeout(clearTimer);
-  clearTimer = setTimeout(() => { if (clipboard.readText() === v) clipboard.clear(); }, 30000);
+  clearTimer = setTimeout(() => { if (clipboard.readText() === v) clipboard.clear(); }, seconds * 1000);
 }
 
-// Every vault call goes through here: resets the idle timer and turns errors into { error }.
-const vaultCall = (name, fn) => ipcMain.handle(name, async (_e, arg) => {
-  try {
-    const out = await fn(arg || {});
-    touchVault();
-    return out;
-  } catch (e) { return { error: e.message }; }
-});
-const needUnlocked = () => { if (!vault.unlocked) throw new Error('Vault is locked.'); };
-const findEntry = id => { const it = vault.data.items.find(x => x.id === id); if (!it) throw new Error('Item not found.'); return it; };
+const broadcast = (ch, arg) => BrowserWindow.getAllWindows().forEach(w => w.webContents.send(ch, arg));
+const vaultSvc = createVaultService({ ipcMain, shell, file: path.join(dir, 'vault.json'), settings: () => data.settings, copySecret, broadcast });
+powerMonitor.on('lock-screen', vaultSvc.lock);
+powerMonitor.on('suspend', vaultSvc.lock);
 
-vaultCall('vault-status', () => ({ status: vault.unlocked ? 'unlocked' : vault.exists() ? 'locked' : 'none', lock: data.settings.vaultLock }));
-vaultCall('vault-create', async ({ password }) => {
-  if ((password || '').length < 8) throw new Error('Use at least 8 characters.');
-  await vault.create(password);
-  return { items: [] };
-});
-vaultCall('vault-unlock', async ({ password }) => { await vault.unlock(password || ''); return { items: publicItems() }; });
-vaultCall('vault-lock', () => { lockVault(); return {}; });
-vaultCall('vault-list', () => { needUnlocked(); return { items: publicItems() }; });
-vaultCall('vault-get', ({ id }) => { needUnlocked(); return { item: { ...findEntry(id) } }; });
-vaultCall('vault-save', ({ item }) => {
-  needUnlocked();
-  const clean = {};
-  for (const k of ['title', 'username', 'password', 'url', 'notes']) clean[k] = String(item[k] || '').slice(0, 10000);
-  clean.favorite = !!item.favorite;
-  if (!clean.title.trim() && !clean.url.trim()) throw new Error('Give it a name or website.');
-  const now = Date.now();
-  const old = item.id && vault.data.items.find(x => x.id === item.id);
-  if (old) Object.assign(old, clean, { updated: now });
-  else vault.data.items.push({ id: crypto.randomUUID(), ...clean, created: now, updated: now });
-  vault.save();
-  return { items: publicItems() };
-});
-vaultCall('vault-delete', ({ id }) => {
-  needUnlocked();
-  vault.data.items = vault.data.items.filter(x => x.id !== id);
-  vault.save();
-  return { items: publicItems() };
-});
-vaultCall('vault-favorite', ({ id }) => {
-  needUnlocked();
-  const it = findEntry(id); it.favorite = !it.favorite;
-  vault.save();
-  return { items: publicItems() };
-});
-vaultCall('vault-copy', ({ id, field }) => {
-  needUnlocked();
-  const v = findEntry(id)[field === 'username' ? 'username' : 'password'];
-  if (!v) throw new Error('Nothing to copy.');
-  copySecret(v);
-  return {};
-});
-vaultCall('vault-open', ({ id }) => {
-  needUnlocked();
-  let u = findEntry(id).url.trim();
-  if (u && !/^[a-z]+:/i.test(u)) u = 'https://' + u;
-  if (!/^https?:\/\//i.test(u)) throw new Error('No website saved for this item.');
-  shell.openExternal(u);
-  return {};
-});
-vaultCall('vault-generate', opts => ({ password: generate(opts) }));
-vaultCall('vault-change', async ({ current, next }) => {
-  needUnlocked();
-  if ((next || '').length < 8) throw new Error('Use at least 8 characters.');
-  await vault.changePassword(current || '', next);
-  return {};
-});
-powerMonitor.on('lock-screen', lockVault);
-powerMonitor.on('suspend', lockVault);
+// Full vault window (the panel tab is the quick-access view of the same vault).
+let vaultWin = null;
+const overlay = () => nativeTheme.shouldUseDarkColors ? { color: '#11151c', symbolColor: '#c9d1dc', height: 40 } : { color: '#f4f6f9', symbolColor: '#3b4452', height: 40 };
+function openVaultWindow() {
+  if (vaultWin && !vaultWin.isDestroyed()) { if (vaultWin.isMinimized()) vaultWin.restore(); vaultWin.show(); vaultWin.focus(); return; }
+  vaultWin = new BrowserWindow({
+    width: 1180, height: 760, minWidth: 880, minHeight: 560, show: false, title: 'Clipboard Panel · Passwords',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#11151c' : '#f4f6f9',
+    titleBarStyle: 'hidden', titleBarOverlay: overlay(), icon: trayIcon(),
+    webPreferences: { preload: path.join(__dirname, 'preload.js') },
+  });
+  vaultWin.setContentProtection(!!data.settings.vaultProtect); // keeps passwords out of screenshots / screen shares
+  vaultWin.setMenu(null);
+  vaultWin.loadFile('vault.html');
+  vaultWin.once('ready-to-show', () => vaultWin.show());
+  vaultWin.on('closed', () => { vaultWin = null; });
+}
+nativeTheme.on('updated', () => { if (vaultWin && !vaultWin.isDestroyed()) vaultWin.setTitleBarOverlay(overlay()); });
+ipcMain.on('vault-window', () => { hidePanel(); openVaultWindow(); });
 
 // ---------- auto-update (GitHub Releases, see README) ----------
 // Downloads in the background; installs when the app quits, or right away via "Restart to update".
@@ -610,7 +551,12 @@ ipcMain.on('settings', (_e, patch) => {
   Object.assign(data.settings, patch);
   data.settings.max = Math.max(1, Math.min(500, parseInt(data.settings.max) || 30));
   data.settings.vaultLock = Math.max(1, Math.min(240, parseInt(data.settings.vaultLock) || 5));
-  touchVault();
+  data.settings.clipClear = Math.max(5, Math.min(300, parseInt(data.settings.clipClear) || 30));
+  if (!['system', 'dark', 'light'].includes(data.settings.theme)) data.settings.theme = 'system';
+  data.settings.vaultProtect = !!data.settings.vaultProtect;
+  nativeTheme.themeSource = data.settings.theme;
+  if (vaultWin && !vaultWin.isDestroyed()) vaultWin.setContentProtection(data.settings.vaultProtect);
+  vaultSvc.touch();
   data.clips = trim(data.clips);
   data.shots = trim(data.shots);
   applyStartup();
@@ -652,6 +598,7 @@ app.whenReady().then(() => {
   const taken = keys.filter(([key, , fn]) => !globalShortcut.register(key, fn)).map(k => k[0]);
   tray.setContextMenu(Menu.buildFromTemplate([
     ...keys.map(([key, label, fn]) => ({ label: `${label}  (${key}${taken.includes(key) ? ' - taken by another app' : ''})`, click: fn })),
+    { label: 'Password vault', click: openVaultWindow },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ]));
@@ -667,6 +614,13 @@ app.whenReady().then(() => {
   setInterval(poll, 700);
   setInterval(hover, 60);
 });
+
+// Hardening: our pages are local files; they never navigate, open windows, or get device permissions.
+app.on('web-contents-created', (_e, wc) => {
+  wc.on('will-navigate', e => e.preventDefault());
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+});
+app.whenReady().then(() => session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false)));
 
 app.on('window-all-closed', e => e.preventDefault());
 app.on('will-quit', () => globalShortcut.unregisterAll());

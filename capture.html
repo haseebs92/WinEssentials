@@ -2,6 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self'">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; cursor: crosshair; user-select: none; font: 13px "Segoe UI", sans-serif; }
   #bg { position: fixed; inset: 0; width: 100vw; height: 100vh; }
@@ -17,25 +18,6 @@
 <div id="dim"></div>
 <div id="sel"><span id="size"></span></div>
 <div id="tip">Drag to select an area &nbsp;·&nbsp; Esc to cancel</div>
-<script>
-  const bg = document.getElementById('bg'), sel = document.getElementById('sel'), dim = document.getElementById('dim'), size = document.getElementById('size');
-  let start = null, rect = null;
-  api.on('img', url => { bg.onload = () => api.send('capture-ready'); bg.src = url; });
-
-  addEventListener('mousedown', e => { start = { x: e.clientX, y: e.clientY }; });
-  addEventListener('mousemove', e => {
-    if (!start) return;
-    const x = Math.min(start.x, e.clientX), y = Math.min(start.y, e.clientY);
-    rect = { x, y, w: Math.abs(e.clientX - start.x), h: Math.abs(e.clientY - start.y) };
-    Object.assign(sel.style, { display: 'block', left: x + 'px', top: y + 'px', width: rect.w + 'px', height: rect.h + 'px' });
-    dim.style.display = 'none';
-    size.textContent = `${Math.round(rect.w)} × ${Math.round(rect.h)}`;
-  });
-  addEventListener('mouseup', () => {
-    if (rect && rect.w > 2 && rect.h > 2) return api.send('capture-done', rect);
-    start = rect = null; sel.style.display = 'none'; dim.style.display = '';
-  });
-  addEventListener('keydown', e => { if (e.key === 'Escape') api.send('capture-done', null); });
-</script>
+<script src="capture.js"></script>
 </body>
 </html>

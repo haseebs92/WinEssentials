@@ -1,0 +1,676 @@
+// Vault window. Talks to vault-service.js through the allowlisted preload bridge.
+// The key never comes here; item secrets only arrive for the one item being viewed/edited and are
+// dropped from memory and the DOM on lock.
+'use strict';
+const { TYPES, strength } = window.VaultSchema;
+
+// ---------- tiny helpers ----------
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ICONS = {
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  search: '<circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.3-4.3"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  dice: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.2"/><circle cx="15.5" cy="15.5" r="1.2"/><circle cx="15.5" cy="8.5" r="1.2"/><circle cx="8.5" cy="15.5" r="1.2"/><circle cx="12" cy="12" r="1.2"/>',
+  keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M10 13h4M7 16h10"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r="1.2"/>',
+  note: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M16 13H8M16 17H8M10 9H8"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
+  id: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2.5"/><path d="M5.5 16.5a4 4 0 0 1 7 0M14 9h4M14 13h4"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  tag: '<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
+  trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M10.7 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  ext: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
+  restore: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  regen: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
+};
+const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+document.querySelectorAll('[data-icon]').forEach(el => { el.insertAdjacentHTML('afterbegin', ic(el.dataset.icon)); });
+const hue = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
+const TYPE_COLOR = { note: '#d4880f', card: '#7b5cf0', identity: '#13a3a3' };
+const tile = (it, lg) => {
+  const cls = 'tile' + (lg ? ' lg' : '');
+  if (it.type !== 'login') return `<span class="${cls}" style="background:${TYPE_COLOR[it.type]}">${ic(TYPES[it.type].icon)}</span>`;
+  const n = it.title || '?';
+  return `<span class="${cls}" style="background:hsl(${hue(n)} 52% 44%)">${esc((n.match(/[a-z0-9]/i) || ['?'])[0].toUpperCase())}</span>`;
+};
+const when = t => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never');
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+
+// ---------- state ----------
+let S = fresh();
+function fresh() {
+  return { status: null, items: [], folders: [], view: { kind: 'all' }, sort: localStorage.sort || 'title',
+    selId: null, item: null, mode: 'view', reveal: new Set(), dirty: false, clear: 30, min: 10 };
+}
+
+// ---------- toasts ----------
+function toast(msg, { error, action, ms = 2600 } = {}) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (error ? ' err' : '');
+  t.innerHTML = `<span>${esc(msg)}</span>` + (action ? `<button>${esc(action.label)}</button>` : '');
+  if (action) t.querySelector('button').onclick = () => { action.run(); dismiss(); };
+  $('#toasts').appendChild(t);
+  const dismiss = () => { t.classList.add('out'); setTimeout(() => t.remove(), 220); };
+  setTimeout(dismiss, action ? 6000 : ms);
+}
+
+// ---------- modals (one reusable shell) ----------
+function modal(html, { onMount, onClose } = {}) {
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
+  const close = v => { bg.remove(); onClose && onClose(v); };
+  bg.addEventListener('mousedown', e => { if (e.target === bg) close(); });
+  bg.close = close;
+  $('#modals').appendChild(bg);
+  onMount && onMount(bg.firstElementChild, close);
+  const first = bg.querySelector('input, select, textarea, button.primary');
+  if (first) setTimeout(() => first.focus(), 20);
+  return bg;
+}
+const topModal = () => $('#modals').lastElementChild;
+const closeAllModals = () => { while (topModal()) topModal().close(); };
+
+function confirmBox(title, text, { ok = 'Confirm', danger } = {}) {
+  return new Promise(res => modal(`<h3>${esc(title)}</h3><p class="muted" style="margin:0">${esc(text)}</p>
+    <div class="foot"><button class="btn ghost" data-x>Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(ok)}</button></div>`, {
+    onMount: (m, close) => { m.querySelector('[data-x]').onclick = () => close(false); m.querySelector('[data-ok]').onclick = () => close(true); setTimeout(() => m.querySelector('[data-ok]').focus(), 30); },
+    onClose: v => res(!!v),
+  }));
+}
+
+function reauthBox() {
+  return new Promise(res => modal(`<h3>Confirm it's you</h3><p class="muted" style="margin:0">Enter your master password to continue.</p>
+    <form class="ed"><input type="password" class="field" id="raPw" placeholder="Master password" autocomplete="current-password">
+    <div class="err" id="raErr"></div>
+    <div class="foot"><button type="button" class="btn ghost" data-x>Cancel</button><button class="btn primary">Confirm</button></div></form>`, {
+    onMount: (m, close) => {
+      m.querySelector('[data-x]').onclick = () => close(false);
+      m.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const r = await api.invoke('vault-reauth', { password: m.querySelector('#raPw').value });
+        if (r.error) { m.querySelector('#raErr').textContent = r.error; m.querySelector('#raPw').select(); } else close(true);
+      };
+    },
+    onClose: v => res(!!v),
+  }));
+}
+
+// ---------- service calls ----------
+async function call(ch, arg, retried) {
+  const r = await api.invoke(ch, arg);
+  if (r && r.error) {
+    if (r.reauth && !retried) { if (await reauthBox()) return call(ch, arg, true); throw new Error('Cancelled.'); }
+    if (/Vault is locked/.test(r.error)) { onLocked(); }
+    throw new Error(r.error);
+  }
+  if (r && r.items) { S.items = r.items; S.folders = r.folders || S.folders; }
+  return r;
+}
+const run = fn => (...a) => Promise.resolve(fn(...a)).catch(e => { if (e.message !== 'Cancelled.') toast(e.message, { error: true }); });
+
+// ---------- lock screen ----------
+function showLock(status) {
+  S.status = status;
+  $('#app').hidden = true; $('#tbLock').hidden = true; $('#lockscreen').hidden = false;
+  const setup = status === 'none';
+  $('#lockTitle').textContent = setup ? 'Create your vault' : 'Unlock your vault';
+  $('#lockText').textContent = setup ? 'Pick a strong master password. It encrypts your vault with AES-256.' : 'Enter your master password.';
+  $('#lp2').hidden = $('#lpStrength').hidden = !setup;
+  $('#lp1').placeholder = setup ? `Master password (${S.min}+ characters)` : 'Master password';
+  $('#lp1').autocomplete = setup ? 'new-password' : 'current-password';
+  $('#lockBtn').textContent = setup ? 'Create vault' : 'Unlock';
+  $('#lockFine').textContent = setup ? "There's no reset: if you forget it, nobody (including us) can recover your data." : '';
+  $('#lp1').value = $('#lp2').value = ''; $('#lockErr').textContent = '';
+  meter($('#lpStrength'), '');
+  setTimeout(() => $('#lp1').focus(), 30);
+}
+function meter(el, pw) {
+  const s = strength(pw);
+  el.dataset.s = pw ? s.score : '';
+  el.querySelector('span').textContent = pw ? s.label : '';
+}
+$('#lp1').addEventListener('input', () => { if (S.status === 'none') meter($('#lpStrength'), $('#lp1').value); });
+$('#lockForm').onsubmit = async e => {
+  e.preventDefault();
+  const setup = S.status === 'none', btn = $('#lockBtn');
+  $('#lockErr').textContent = '';
+  try {
+    if (setup && $('#lp1').value !== $('#lp2').value) throw new Error("The passwords don't match.");
+    btn.disabled = true; btn.textContent = setup ? 'Creating…' : 'Unlocking…';
+    await call(setup ? 'vault-create' : 'vault-unlock', { password: $('#lp1').value });
+    $('#lp1').value = $('#lp2').value = '';
+    enterApp();
+  } catch (x) {
+    $('#lockErr').textContent = x.message; $('#lp1').select();
+  } finally { btn.disabled = false; btn.textContent = setup ? 'Create vault' : 'Unlock'; }
+};
+
+function enterApp() {
+  S.status = 'unlocked';
+  $('#lockscreen').hidden = true; $('#app').hidden = false; $('#tbLock').hidden = false;
+  $('#sort').value = S.sort;
+  renderAll();
+  $('#q').focus();
+}
+function onLocked() {
+  if (S.status === 'locked') return;
+  closeAllModals();
+  const keep = { clear: S.clear, min: S.min, sort: S.sort };
+  S = { ...fresh(), ...keep };          // drop every item and secret from memory
+  $('#detail').innerHTML = ''; $('#items').innerHTML = ''; $('#q').value = '';
+  showLock('locked');
+}
+api.on('vault-locked', onLocked);
+$('#tbLock').onclick = run(() => call('vault-lock'));
+
+// ---------- filtering ----------
+const VIEWS = [
+  { kind: 'all', label: 'All items', icon: 'grid' },
+  { kind: 'fav', label: 'Favorites', icon: 'star' },
+  { kind: 'recent', label: 'Recently used', icon: 'clock' },
+];
+const sameView = (a, b) => a.kind === b.kind && a.value === b.value;
+function inView(it, v) {
+  if (v.kind === 'trash') return !!it.deletedAt;
+  if (it.deletedAt) return false;
+  return v.kind === 'all' || (v.kind === 'fav' && it.favorite) || (v.kind === 'recent' && it.lastUsed > 0)
+    || (v.kind === 'type' && it.type === v.value) || (v.kind === 'folder' && it.folderId === v.value)
+    || (v.kind === 'tag' && it.tags.includes(v.value));
+}
+function visible() {
+  const terms = $('#q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  let list = S.items.filter(it => (terms.length ? !it.deletedAt || S.view.kind === 'trash' : inView(it, S.view)) && terms.every(t => it.search.includes(t)));
+  if (terms.length && S.view.kind === 'trash') list = list.filter(it => it.deletedAt);
+  const by = S.view.kind === 'recent' ? 'used' : S.sort;
+  const cmp = { title: (a, b) => a.title.localeCompare(b.title), updated: (a, b) => b.updated - a.updated, used: (a, b) => b.lastUsed - a.lastUsed }[by];
+  list.sort(terms.length ? (a, b) => (b.title.toLowerCase().startsWith(terms[0]) - a.title.toLowerCase().startsWith(terms[0])) || cmp(a, b) : cmp);
+  return S.view.kind === 'recent' && !terms.length ? list.slice(0, 25) : list;
+}
+function viewTitle() {
+  if ($('#q').value.trim()) return 'Search results';
+  const v = S.view;
+  if (v.kind === 'type') return TYPES[v.value].plural;
+  if (v.kind === 'folder') return (S.folders.find(f => f.id === v.value) || {}).name || 'Folder';
+  if (v.kind === 'tag') return '#' + v.value;
+  if (v.kind === 'trash') return 'Trash';
+  return VIEWS.find(x => x.kind === v.kind).label;
+}
+
+// ---------- sidebar ----------
+function renderSidebar() {
+  const live = S.items.filter(it => !it.deletedAt);
+  const count = v => S.items.filter(it => inView(it, v)).length;
+  const nav = (v, label, icon, extra = '') => {
+    const n = v.kind === 'recent' ? '' : count(v);
+    return `<button class="nav${sameView(v, S.view) ? ' on' : ''}" data-v='${esc(JSON.stringify(v))}' title="${esc(label)}">
+      ${icon}<span class="lbl">${esc(label)}</span><span class="count${extra ? ' has-acts' : ''}">${n || ''}</span>${extra}</button>`;
+  };
+  const tags = [...new Set(live.flatMap(it => it.tags))].sort();
+  $('#sidebar').innerHTML =
+    VIEWS.map(v => nav({ kind: v.kind }, v.label, ic(v.icon))).join('')
+    + `<div class="nav-h"><span>Categories</span></div>`
+    + Object.entries(TYPES).map(([k, t]) => nav({ kind: 'type', value: k }, t.plural, ic(t.icon))).join('')
+    + `<div class="nav-h"><span>Folders</span><button class="ibtn" id="addFolder" title="New folder">${ic('plus')}</button></div>`
+    + S.folders.slice().sort((a, b) => a.name.localeCompare(b.name)).map(f => nav({ kind: 'folder', value: f.id }, f.name, ic('folder'),
+      `<span class="acts"><span class="ibtn" data-fedit="${esc(f.id)}" title="Rename">${ic('edit')}</span><span class="ibtn" data-fdel="${esc(f.id)}" title="Delete folder">${ic('trash')}</span></span>`)).join('')
+    + (S.folders.length ? '' : `<div class="nav muted" style="cursor:default;font-size:12.5px">No folders yet</div>`)
+    + (tags.length ? `<div class="nav-h"><span>Tags</span></div>` + tags.map(t => nav({ kind: 'tag', value: t }, t, ic('tag'))).join('') : '')
+    + `<div class="side-foot">${nav({ kind: 'trash' }, 'Trash', ic('trash'))}</div>`;
+}
+$('#sidebar').addEventListener('click', run(async e => {
+  if (e.target.closest('#addFolder')) return folderBox();
+  const fe = e.target.closest('[data-fedit]'), fd = e.target.closest('[data-fdel]');
+  if (fe) return folderBox(S.folders.find(f => f.id === fe.dataset.fedit));
+  if (fd) {
+    const f = S.folders.find(x => x.id === fd.dataset.fdel);
+    if (!(await confirmBox(`Delete “${f.name}”?`, 'The items inside stay in your vault; they just leave this folder.', { ok: 'Delete folder', danger: true }))) return;
+    await call('vault-folder-delete', { id: f.id });
+    if (S.view.kind === 'folder' && S.view.value === f.id) S.view = { kind: 'all' };
+    return renderAll();
+  }
+  const b = e.target.closest('.nav[data-v]');
+  if (!b || !(await leaveEditor())) return;
+  S.view = JSON.parse(b.dataset.v);
+  $('#q').value = '';
+  renderAll();
+}));
+
+function folderBox(folder) {
+  return new Promise(res => modal(`<h3>${folder ? 'Rename folder' : 'New folder'}</h3>
+    <form class="ed"><input class="field" id="fName" maxlength="100" placeholder="Folder name" value="${esc(folder ? folder.name : '')}">
+    <div class="err" id="fErr"></div>
+    <div class="foot"><button type="button" class="btn ghost" data-x>Cancel</button><button class="btn primary">${folder ? 'Rename' : 'Create'}</button></div></form>`, {
+    onMount: (m, close) => {
+      m.querySelector('[data-x]').onclick = () => close();
+      m.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        try {
+          const before = new Set(S.folders.map(f => f.id));
+          await call('vault-folder-save', { id: folder && folder.id, name: m.querySelector('#fName').value });
+          close((S.folders.find(f => !before.has(f.id)) || folder || {}).id);
+          renderSidebar();
+        } catch (x) { m.querySelector('#fErr').textContent = x.message; }
+      };
+    },
+    onClose: res,
+  }));
+}
+
+// ---------- list ----------
+function renderList() {
+  const list = visible();
+  $('#listTitle').textContent = `${viewTitle()} · ${list.length}`;
+  const trash = S.view.kind === 'trash' && !$('#q').value.trim();
+  $('#items').innerHTML = (trash && list.length ? `<div style="padding:2px 4px 8px"><button class="btn danger" id="emptyTrash" style="width:100%">${ic('trash')}Empty trash</button></div>` : '')
+    + (list.length ? list.map(it => `<div class="row${it.id === S.selId ? ' sel' : ''}" role="option" data-id="${esc(it.id)}" aria-selected="${it.id === S.selId}">
+      ${tile(it)}<div class="meta"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.subtitle || TYPES[it.type].label)}</div></div>
+      ${it.favorite ? `<span class="fav">${ic('star')}</span>` : ''}</div>`).join('') : emptyList());
+  return list;
+}
+function emptyList() {
+  if ($('#q').value.trim()) return `<div class="empty"><span class="big-ic">${ic('search')}</span><b>No matches</b>Try a different word, or search a username or website.</div>`;
+  const msg = {
+    trash: ['trash', 'Trash is empty', 'Deleted items stay here for 30 days.'],
+    fav: ['star', 'No favorites yet', 'Star an item to keep it at hand.'],
+    recent: ['clock', 'Nothing used yet', 'Items you copy from or open show up here.'],
+  }[S.view.kind] || ['shield', S.items.some(i => !i.deletedAt) ? 'Nothing here' : 'Your vault is empty', 'Add a login, card, note or identity.'];
+  return `<div class="empty"><span class="big-ic">${ic(msg[0])}</span><b>${msg[1]}</b>${msg[2]}
+    ${S.view.kind === 'trash' || S.view.kind === 'recent' ? '' : `<button class="btn primary" id="emptyNew">${ic('plus')}New item</button>`}</div>`;
+}
+$('#items').addEventListener('click', run(async e => {
+  if (e.target.closest('#emptyNew')) return newItem();
+  if (e.target.closest('#emptyTrash')) {
+    if (!(await confirmBox('Empty the trash?', 'Everything in the trash is permanently deleted. This can’t be undone.', { ok: 'Empty trash', danger: true }))) return;
+    await call('vault-empty-trash');
+    toast('Trash emptied');
+    return renderAll();
+  }
+  const r = e.target.closest('.row');
+  if (r) await select(r.dataset.id);
+}));
+
+async function select(id, { keepMode } = {}) {
+  if (id === S.selId && S.item && !keepMode) return;
+  if (!(await leaveEditor())) return;
+  S.selId = id; S.reveal = new Set(); S.mode = 'view';
+  document.querySelectorAll('#items .row').forEach(r => { const on = r.dataset.id === id; r.classList.toggle('sel', on); r.setAttribute('aria-selected', on); });
+  $('#items .row.sel')?.scrollIntoView({ block: 'nearest' });
+  if (!id) { S.item = null; return renderDetail(); }
+  const r = await call('vault-get', { id });
+  if (S.selId !== id) return;  // user moved on while it loaded
+  S.item = r.item;
+  renderDetail();
+}
+function renderAll() {
+  renderSidebar();
+  const list = renderList();
+  if (S.mode !== 'view') return;
+  if (!list.some(it => it.id === S.selId)) return select(list[0] ? list[0].id : null);
+  if (S.item) renderDetail();
+}
+$('#q').addEventListener('input', () => { const list = renderList(); if (!list.some(it => it.id === S.selId) && S.mode === 'view') select(list[0] ? list[0].id : null); });
+$('#sort').onchange = () => { S.sort = localStorage.sort = $('#sort').value; renderList(); };
+
+// ---------- detail (view) ----------
+function fieldRow({ label, value, secret, url, copy, revealKey, extra = '' }) {
+  const shown = !secret || S.reveal.has(revealKey);
+  const val = !value ? '<span class="muted">—</span>' : secret && !shown ? '•'.repeat(Math.min(14, Math.max(8, value.length)))
+    : url ? `<a data-open title="Open in browser">${esc(value)}</a>` : esc(value);
+  return `<div class="f"><div class="lbl">${esc(label)}</div><div class="val${secret && !shown ? ' secret' : ''}${secret && shown ? ' mono' : ''}">${val}</div>
+    <div class="acts">${secret && value ? `<button class="ibtn" data-reveal="${esc(revealKey)}" title="${shown ? 'Hide' : 'Reveal'}">${ic(shown ? 'eyeoff' : 'eye')}</button>` : ''}
+      ${url && value ? `<button class="ibtn" data-open title="Open website (Ctrl+O)">${ic('ext')}</button>` : ''}
+      ${value && copy ? `<button class="ibtn" ${copy} title="Copy">${ic('copy')}</button>` : ''}</div>${extra}</div>`;
+}
+function meterHtml(pw) {
+  const s = strength(pw);
+  return `<div class="strength" data-s="${s.score}"><div class="bars"><i></i><i></i><i></i><i></i></div><span>${s.label}</span></div>`;
+}
+function renderDetail() {
+  const d = $('#detail');
+  if (S.mode !== 'view') return renderEditor();
+  const it = S.item;
+  if (!it) {
+    d.innerHTML = `<div class="empty" style="margin-top:12vh"><span class="big-ic">${ic('shield')}</span><b>Select an item</b>Or press Ctrl+N to add one.</div>`;
+    return;
+  }
+  const T = TYPES[it.type];
+  const folder = S.folders.find(f => f.id === it.folderId);
+  const fields = T.fields.filter(f => it[f.key]).map(f => fieldRow({ label: f.label, value: it[f.key], secret: f.kind === 'secret', url: f.kind === 'url',
+    copy: `data-copy="${f.key}"`, revealKey: f.key, extra: f.key === 'password' ? meterHtml(it.password) : '' })).join('');
+  const custom = it.custom.map(c => fieldRow({ label: c.label || 'Field', value: c.value, secret: c.secret, copy: `data-copy-custom="${esc(c.id)}"`, revealKey: 'c:' + c.id })).join('');
+  const hist = it.history.map((h, i) => `<div class="hist"><div><div class="when">Changed ${esc(when(h.changedAt))}</div>
+      <div class="${S.reveal.has('h:' + i) ? 'mono' : ''}">${S.reveal.has('h:' + i) ? esc(h.password) : '••••••••••'}</div></div>
+      <div class="acts" style="display:flex"><button class="ibtn" data-reveal="h:${i}" title="Reveal">${ic(S.reveal.has('h:' + i) ? 'eyeoff' : 'eye')}</button>
+      <button class="ibtn" data-copy-hist="${i}" title="Copy">${ic('copy')}</button></div></div>`).join('');
+  d.innerHTML = `<div class="d-wrap">
+    ${it.deletedAt ? `<div class="banner">${ic('trash')}In the trash since ${esc(when(it.deletedAt))}. Deleted permanently after 30 days.
+      <button class="btn ghost" data-restore>${ic('restore')}Restore</button><button class="btn danger" data-purge>Delete forever</button></div>` : ''}
+    <div class="d-head">${tile(it, true)}<div style="min-width:0"><h2>${esc(it.title || it.url || T.label)}</h2>
+      <div class="sub"><span class="chip">${ic(T.icon)}${esc(T.label)}</span>${folder ? `<span class="chip">${ic('folder')}${esc(folder.name)}</span>` : ''}
+      ${it.tags.map(t => `<span class="chip">${ic('tag')}${esc(t)}</span>`).join('')}</div></div>
+      ${it.deletedAt ? '' : `<div class="d-tools">
+        <button class="ibtn${it.favorite ? ' on' : ''}" data-fav title="${it.favorite ? 'Unfavorite' : 'Favorite'} (Ctrl+D)">${ic('star')}</button>
+        <button class="btn ghost" data-edit title="Edit (Ctrl+E)">${ic('edit')}Edit</button>
+        <button class="ibtn" data-trash title="Move to trash (Del)">${ic('trash')}</button></div>`}</div>
+    ${fields || custom ? `<div class="card">${fields}${custom}</div>` : ''}
+    ${it.notes ? `<div class="card"><div class="card-h">Notes</div><div class="notes">${esc(it.notes)}</div></div>` : ''}
+    ${hist ? `<div class="card"><div class="card-h">${ic('history')} Password history</div>${hist}</div>` : ''}
+    <div class="metaline"><span>Created ${esc(when(it.created))}</span><span>Edited ${esc(when(it.updated))}</span><span>Last used ${esc(when(it.lastUsed))}</span></div>
+  </div>`;
+}
+$('#detail').addEventListener('click', run(async e => {
+  const t = e.target, it = S.item;
+  if (!it || S.mode !== 'view') return;
+  const rv = t.closest('[data-reveal]');
+  if (rv) { const k = rv.dataset.reveal; S.reveal.has(k) ? S.reveal.delete(k) : S.reveal.add(k); return renderDetail(); }
+  const c = t.closest('[data-copy]'), cc = t.closest('[data-copy-custom]'), ch = t.closest('[data-copy-hist]');
+  if (c) return copyField(c.dataset.copy);
+  if (cc) { await call('vault-copy', { id: it.id, customId: cc.dataset.copyCustom }); return toast(`Copied · clears in ${S.clear}s`); }
+  if (ch) { await call('vault-copy', { id: it.id, historyIndex: +ch.dataset.copyHist }); return toast(`Old password copied · clears in ${S.clear}s`); }
+  if (t.closest('[data-open]')) { await call('vault-open', { id: it.id }); return renderSidebar(); }
+  if (t.closest('[data-fav]')) return toggleFav();
+  if (t.closest('[data-edit]')) return editItem();
+  if (t.closest('[data-trash]')) return trashItem();
+  if (t.closest('[data-restore]')) { await call('vault-restore', { id: it.id }); toast('Restored'); S.item = (await call('vault-get', { id: it.id })).item; return renderAll(); }
+  if (t.closest('[data-purge]')) return purgeItem();
+}));
+
+async function copyField(key) {
+  const it = S.item;
+  if (!it || !it[key]) return;
+  await call('vault-copy', { id: it.id, field: key });
+  const f = TYPES[it.type].fields.find(x => x.key === key);
+  toast(f.kind === 'secret' ? `${f.label} copied · clears in ${S.clear}s` : `${f.label} copied`);
+  renderSidebar();
+}
+async function toggleFav() { await call('vault-favorite', { id: S.item.id }); S.item.favorite = !S.item.favorite; renderAll(); renderDetail(); }
+async function trashItem() {
+  const id = S.item.id, title = S.item.title || 'Item';
+  await call('vault-trash', { id });
+  S.item = null; S.selId = null;
+  renderAll();
+  toast(`“${title}” moved to trash`, { action: { label: 'Undo', run: run(async () => { await call('vault-restore', { id }); renderAll(); select(id); }) } });
+}
+async function purgeItem() {
+  if (!(await confirmBox('Delete forever?', `“${S.item.title || 'This item'}” will be permanently deleted. This can’t be undone.`, { ok: 'Delete forever', danger: true }))) return;
+  await call('vault-purge', { id: S.item.id });
+  S.item = null; S.selId = null;
+  toast('Deleted permanently');
+  renderAll();
+}
+
+// ---------- editor ----------
+function newItem(type = 'login') {
+  return run(async () => {
+    if (!(await leaveEditor())) return;
+    S.mode = 'new';
+    S.edit = { type, title: '', notes: '', favorite: S.view.kind === 'fav', tags: S.view.kind === 'tag' ? [S.view.value] : [],
+      folderId: S.view.kind === 'folder' ? S.view.value : null, custom: [] };
+    if (S.view.kind === 'type') S.edit.type = S.view.value;
+    if (S.edit.type === 'login') S.edit.password = (await call('vault-generate', genOpts())).password;
+    renderEditor();
+  })();
+}
+function editItem() { if (!S.item || S.item.deletedAt) return; S.mode = 'edit'; S.edit = structuredClone(S.item); renderEditor(); }
+
+function renderEditor() {
+  const e = S.edit, T = TYPES[e.type];
+  const isNew = S.mode === 'new';
+  const fieldInput = f => {
+    const v = esc(e[f.key] || '');
+    if (f.kind === 'multiline') return `<label class="l">${esc(f.label)}<textarea class="field" data-k="${f.key}" rows="3" spellcheck="false">${v}</textarea></label>`;
+    if (f.kind === 'secret') return `<label class="l">${esc(f.label)}<div class="pw">
+        <input class="field mono" type="password" data-k="${f.key}" value="${v}" autocomplete="off" spellcheck="false">
+        <button type="button" class="btn ghost icon-btn" data-peek title="Show / hide">${ic('eye')}</button>
+        ${f.generate ? `<button type="button" class="btn ghost icon-btn" data-gen title="Generate (Ctrl+G)">${ic('dice')}</button>` : ''}</div>
+        ${f.key === 'password' ? meterHtml(e.password) : ''}</label>`;
+    return `<label class="l">${esc(f.label)}<input class="field" data-k="${f.key}" value="${v}" autocomplete="off" spellcheck="false"
+      ${f.key === 'expiry' ? 'placeholder="MM/YY" maxlength="7"' : f.kind === 'url' ? 'placeholder="example.com"' : ''}></label>`;
+  };
+  $('#detail').innerHTML = `<div class="d-wrap"><form class="ed" id="edForm" autocomplete="off">
+    <h2 style="margin:0 0 4px">${isNew ? 'New ' + T.label.toLowerCase() : 'Edit ' + esc(e.title || T.label)}</h2>
+    ${isNew ? `<div class="typepick">${Object.entries(TYPES).map(([k, t]) => `<button type="button" data-type="${k}" class="${k === e.type ? 'on' : ''}">${ic(t.icon)}${t.label}</button>`).join('')}</div>` : ''}
+    <label class="l">Name<input class="field" data-k="title" value="${esc(e.title)}" placeholder="${e.type === 'login' ? 'e.g. GitHub' : 'Name'}" spellcheck="false"></label>
+    ${T.fields.map(fieldInput).join('')}
+    <div class="grid2">
+      <label class="l">Folder<select class="field" data-k="folderId"><option value="">No folder</option>
+        ${S.folders.map(f => `<option value="${esc(f.id)}" ${f.id === e.folderId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}
+        <option value="__new">+ New folder…</option></select></label>
+      <label class="l">Tags<input class="field" data-k="tags" value="${esc(e.tags.join(', '))}" placeholder="work, banking" spellcheck="false"></label>
+    </div>
+    <label class="l">${e.type === 'note' ? 'Note' : 'Notes'}<textarea class="field" data-k="notes" rows="${e.type === 'note' ? 10 : 3}" spellcheck="false">${esc(e.notes)}</textarea></label>
+    <div class="card" style="margin:0"><div class="card-h">Custom fields</div><div style="display:grid;gap:8px;padding:12px 16px">
+      ${e.custom.map((c, i) => `<div class="custom-row" data-ci="${i}">
+        <input class="field" data-c="label" value="${esc(c.label)}" placeholder="Label" spellcheck="false">
+        <input class="field${c.secret ? ' mono' : ''}" data-c="value" type="${c.secret ? 'password' : 'text'}" value="${esc(c.value)}" placeholder="Value" spellcheck="false" autocomplete="off">
+        <label class="switch" title="Hidden like a password"><input type="checkbox" data-c="secret" ${c.secret ? 'checked' : ''}>Hidden</label>
+        <button type="button" class="ibtn" data-cdel title="Remove">${ic('x')}</button></div>`).join('')}
+      <button type="button" class="btn ghost" data-cadd style="justify-self:start">${ic('plus')}Add field</button></div></div>
+    <label class="switch"><input type="checkbox" data-k="favorite" ${e.favorite ? 'checked' : ''}>Favorite</label>
+    <div class="err" id="edErr"></div>
+    <div class="ed-foot"><button type="button" class="btn ghost" data-cancel>Cancel</button><button class="btn primary">${ic('shield')}Save</button></div>
+  </form></div>`;
+  const first = $('#edForm [data-k="title"]');
+  setTimeout(() => first.focus(), 20);
+}
+function readEditor() { // DOM -> S.edit, so re-renders (type switch, add field) keep what was typed
+  const e = S.edit, f = $('#edForm');
+  if (!f) return e;
+  f.querySelectorAll('[data-k]').forEach(el => {
+    const k = el.dataset.k;
+    if (k === 'favorite') e.favorite = el.checked;
+    else if (k === 'tags') e.tags = el.value.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+    else if (k === 'folderId') e.folderId = el.value && el.value !== '__new' ? el.value : null;
+    else e[k] = el.value;
+  });
+  e.custom = [...f.querySelectorAll('.custom-row')].map(r => ({ ...(e.custom[+r.dataset.ci] || {}),
+    label: r.querySelector('[data-c=label]').value, value: r.querySelector('[data-c=value]').value, secret: r.querySelector('[data-c=secret]').checked }));
+  return e;
+}
+$('#detail').addEventListener('input', e => {
+  if (!$('#edForm')) return;
+  S.dirty = true;
+  if (e.target.dataset.k === 'password') { const m = e.target.closest('label').querySelector('.strength'); if (m) m.outerHTML = meterHtml(e.target.value); }
+});
+$('#detail').addEventListener('change', run(async e => {
+  if (e.target.dataset.k === 'folderId' && e.target.value === '__new') {
+    readEditor();
+    const id = await folderBox();
+    if (id) S.edit.folderId = id;
+    renderEditor();
+  }
+  if (e.target.dataset.c === 'secret') { const v = e.target.closest('.custom-row').querySelector('[data-c=value]'); v.type = e.target.checked ? 'password' : 'text'; v.classList.toggle('mono', e.target.checked); }
+}));
+$('#detail').addEventListener('click', run(async e => {
+  if (!$('#edForm')) return;
+  const t = e.target;
+  const tp = t.closest('[data-type]');
+  if (tp) {
+    readEditor(); S.edit.type = tp.dataset.type;
+    if (S.edit.type === 'login' && !S.edit.password) S.edit.password = (await call('vault-generate', genOpts())).password;
+    return renderEditor();
+  }
+  if (t.closest('[data-peek]')) { const i = t.closest('.pw').querySelector('input'); i.type = i.type === 'password' ? 'text' : 'password'; return; }
+  if (t.closest('[data-gen]')) return generatorBox(pw => { const i = $('#edForm [data-k=password]'); i.value = pw; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  if (t.closest('[data-cadd]')) { readEditor(); S.edit.custom.push({ label: '', value: '', secret: false }); S.dirty = true; renderEditor(); return $('#edForm .custom-row:last-of-type input').focus(); }
+  const del = t.closest('[data-cdel]');
+  if (del) { readEditor(); S.edit.custom.splice(+del.closest('.custom-row').dataset.ci, 1); S.dirty = true; return renderEditor(); }
+  if (t.closest('[data-cancel]')) return cancelEdit();
+}));
+$('#detail').addEventListener('submit', run(async e => {
+  e.preventDefault();
+  if (e.target.id === 'edForm') await saveEditor();
+}));
+async function saveEditor() {
+  const item = readEditor();
+  try {
+    const r = await call('vault-save', { item });
+    S.mode = 'view'; S.dirty = false; S.edit = null;
+    toast('Saved');
+    S.selId = null;
+    renderAll();
+    await select(r.id);
+  } catch (x) { $('#edErr').textContent = x.message; }
+}
+async function cancelEdit() {
+  if (S.dirty && !(await confirmBox('Discard changes?', 'Your edits to this item will be lost.', { ok: 'Discard', danger: true }))) return false;
+  S.mode = 'view'; S.dirty = false; S.edit = null;
+  renderDetail();
+  return true;
+}
+const leaveEditor = () => (S.mode === 'view' ? true : cancelEdit());
+
+// ---------- generator ----------
+const genOpts = () => ({ length: 20, lower: true, upper: true, digits: true, symbols: true, avoidAmbiguous: true, ...JSON.parse(localStorage.gen || '{}') });
+function colorize(pw) { return [...pw].map(c => /\d/.test(c) ? `<span class="d">${esc(c)}</span>` : /[^a-z]/i.test(c) ? `<span class="y">${esc(c)}</span>` : esc(c)).join(''); }
+function generatorBox(onUse) {
+  const o = genOpts();
+  const sw = (k, label) => `<label class="switch"><input type="checkbox" data-o="${k}" ${o[k] ? 'checked' : ''}>${label}</label>`;
+  modal(`<h3>Password generator</h3>
+    <div class="gen-out mono" id="gOut"></div>
+    <div class="strength" id="gStr"><div class="bars"><i></i><i></i><i></i><i></i></div><span></span></div>
+    <div class="range">Length<input type="range" id="gLen" min="8" max="64" value="${o.length}"><b id="gLenV">${o.length}</b></div>
+    <div class="gen-opts">${sw('upper', 'A–Z')}${sw('lower', 'a–z')}${sw('digits', '0–9')}${sw('symbols', '!@#$')}${sw('avoidAmbiguous', 'Avoid look-alikes (l, 1, O, 0)')}</div>
+    <div class="foot"><button class="btn ghost" data-regen>${ic('regen')}Regenerate</button><button class="btn ghost" data-copy>${ic('copy')}Copy</button>
+      ${onUse ? `<button class="btn primary" data-use>Use password</button>` : `<button class="btn primary" data-x>Done</button>`}</div>`, {
+    onMount: (m, close) => {
+      let pw = '';
+      const gen = run(async () => {
+        const opts = { length: +m.querySelector('#gLen').value };
+        m.querySelectorAll('[data-o]').forEach(i => { opts[i.dataset.o] = i.checked; });
+        localStorage.gen = JSON.stringify(opts);
+        const r = await call('vault-generate', opts);
+        pw = r.password;
+        m.querySelector('#gOut').innerHTML = colorize(pw);
+        const s = m.querySelector('#gStr'); s.dataset.s = r.strength.score; s.querySelector('span').textContent = `${r.strength.label} · ${r.strength.bits} bits`;
+      });
+      m.querySelector('#gLen').oninput = () => { m.querySelector('#gLenV').textContent = m.querySelector('#gLen').value; gen(); };
+      m.querySelectorAll('[data-o]').forEach(i => { i.onchange = gen; });
+      m.querySelector('[data-regen]').onclick = gen;
+      m.querySelector('[data-copy]').onclick = run(async () => { await call('vault-copy-generated'); toast(`Password copied · clears in ${S.clear}s`); });
+      if (onUse) m.querySelector('[data-use]').onclick = () => { onUse(pw); close(); };
+      else m.querySelector('[data-x]').onclick = () => close();
+      gen();
+    },
+  });
+}
+$('#tbGen').onclick = () => generatorBox(S.mode !== 'view' && $('#edForm [data-k=password]') ? pw => { const i = $('#edForm [data-k=password]'); i.value = pw; i.dispatchEvent(new Event('input', { bubbles: true })); } : null);
+
+// ---------- settings ----------
+$('#tbSettings').onclick = run(async () => {
+  const { settings: st } = await api.invoke('state');
+  const seg = ['system', 'dark', 'light'].map(t => `<button data-theme="${t}" class="${st.theme === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('');
+  modal(`<h3>Settings</h3>
+    <div>
+      <div class="set-row"><div>Theme<div class="d">System follows your Windows setting.</div></div><div class="seg">${seg}</div></div>
+      <div class="set-row"><div>Auto-lock<div class="d">Lock after this many idle minutes.</div></div><input class="field" type="number" min="1" max="240" id="stLock" value="${st.vaultLock}"></div>
+      <div class="set-row"><div>Clear clipboard<div class="d">Seconds before a copied secret is wiped.</div></div><input class="field" type="number" min="5" max="300" id="stClear" value="${st.clipClear}"></div>
+      <div class="set-row"><div>Hide vault from screenshots<div class="d">Screen captures and shares show a blank window.</div></div><label class="switch"><input type="checkbox" id="stProt" ${st.vaultProtect ? 'checked' : ''}></label></div>
+      ${S.status === 'unlocked' ? `<div class="set-row"><div>Master password<div class="d">Re-encrypts the vault with a new key.</div></div><button class="btn ghost" id="stMaster">Change…</button></div>` : ''}
+    </div>
+    <div class="foot"><button class="btn primary" data-x>Done</button></div>`, {
+    onMount: (m, close) => {
+      m.querySelectorAll('[data-theme]').forEach(b => { b.onclick = () => { api.send('settings', { theme: b.dataset.theme }); m.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b)); }; });
+      m.querySelector('#stLock').onchange = e => api.send('settings', { vaultLock: e.target.value });
+      m.querySelector('#stClear').onchange = e => { api.send('settings', { clipClear: e.target.value }); S.clear = Math.max(5, Math.min(300, +e.target.value || 30)); };
+      m.querySelector('#stProt').onchange = e => api.send('settings', { vaultProtect: e.target.checked });
+      const mb = m.querySelector('#stMaster');
+      if (mb) mb.onclick = () => { close(); changeMasterBox(); };
+      m.querySelector('[data-x]').onclick = () => close();
+    },
+  });
+});
+function changeMasterBox() {
+  modal(`<h3>Change master password</h3>
+    <form class="ed"><input type="password" class="field" id="cmCur" placeholder="Current master password" autocomplete="current-password">
+    <input type="password" class="field" id="cmNew" placeholder="New master password (${S.min}+ characters)" autocomplete="new-password">
+    <div class="strength" id="cmStr"><div class="bars"><i></i><i></i><i></i><i></i></div><span></span></div>
+    <input type="password" class="field" id="cmNew2" placeholder="Confirm new master password" autocomplete="new-password">
+    <div class="err" id="cmErr"></div>
+    <div class="foot"><button type="button" class="btn ghost" data-x>Cancel</button><button class="btn primary">Change password</button></div></form>`, {
+    onMount: (m, close) => {
+      m.querySelector('#cmNew').oninput = () => meter(m.querySelector('#cmStr'), m.querySelector('#cmNew').value);
+      m.querySelector('[data-x]').onclick = () => close();
+      m.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const btn = m.querySelector('button.primary');
+        try {
+          if (m.querySelector('#cmNew').value !== m.querySelector('#cmNew2').value) throw new Error("The new passwords don't match.");
+          btn.disabled = true; btn.textContent = 'Re-encrypting…';
+          await call('vault-change', { current: m.querySelector('#cmCur').value, next: m.querySelector('#cmNew').value });
+          close(); toast('Master password changed. Old backups were removed.');
+        } catch (x) { m.querySelector('#cmErr').textContent = x.message; btn.disabled = false; btn.textContent = 'Change password'; }
+      };
+    },
+  });
+}
+
+// ---------- keyboard ----------
+const SHORTCUTS = [
+  ['Ctrl F  or  /', 'Search'], ['↑ ↓', 'Move through items'], ['Enter', 'Copy password / card number'],
+  ['Ctrl Shift C', 'Copy username'], ['Ctrl O', 'Open website'], ['Ctrl N', 'New item'], ['Ctrl E', 'Edit'], ['Ctrl S', 'Save'],
+  ['Ctrl D', 'Favorite'], ['Del', 'Move to trash'], ['Ctrl G', 'Password generator'], ['Ctrl L', 'Lock'], ['Esc', 'Cancel / close / clear search'], ['?', 'This list'],
+];
+$('#tbHelp').onclick = () => modal(`<h3>Keyboard shortcuts</h3><div class="keys">${SHORTCUTS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}</div>
+  <div class="foot"><button class="btn primary" data-x>Close</button></div>`, { onMount: (m, close) => { m.querySelector('[data-x]').onclick = () => close(); } });
+
+function move(delta) {
+  const rows = [...document.querySelectorAll('#items .row')];
+  if (!rows.length) return;
+  const i = rows.findIndex(r => r.dataset.id === S.selId);
+  const next = rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + delta))];
+  run(select)(next.dataset.id);
+}
+const primary = it => (it.type === 'login' ? 'password' : it.type === 'card' ? 'number' : null);
+
+document.addEventListener('keydown', run(async e => {
+  const k = e.key, ctrl = e.ctrlKey || e.metaKey;
+  if (topModal()) { if (k === 'Escape') { e.preventDefault(); topModal().close(); } return; }
+  if (S.status !== 'unlocked') return;
+  const inSearch = document.activeElement === $('#q');
+  if ((ctrl && k.toLowerCase() === 'f') || (k === '/' && !typing())) { e.preventDefault(); $('#q').focus(); $('#q').select(); return; }
+  if (ctrl && k.toLowerCase() === 'l') { e.preventDefault(); return call('vault-lock'); }
+  if (ctrl && k.toLowerCase() === 'g') { e.preventDefault(); return $('#tbGen').click(); }
+  if (k === '?' && !typing()) return $('#tbHelp').click();
+  if (S.mode !== 'view') {
+    if (ctrl && k.toLowerCase() === 's') { e.preventDefault(); return saveEditor(); }
+    if (k === 'Escape') { e.preventDefault(); return cancelEdit(); }
+    return;
+  }
+  if (ctrl && k.toLowerCase() === 'n') { e.preventDefault(); return newItem(); }
+  if (k === 'Escape') { if ($('#q').value) { $('#q').value = ''; $('#q').dispatchEvent(new Event('input')); } else document.activeElement.blur(); return; }
+  if ((k === 'ArrowDown' || k === 'ArrowUp') && (inSearch || !typing())) { e.preventDefault(); return move(k === 'ArrowDown' ? 1 : -1); }
+  const it = S.item;
+  if (!it || (typing() && !inSearch)) return;
+  if (k === 'Enter' && primary(it) && it[primary(it)]) { e.preventDefault(); return copyField(primary(it)); }
+  if (ctrl && e.shiftKey && k.toLowerCase() === 'c') { e.preventDefault(); return copyField(it.type === 'card' ? 'cardholder' : it.type === 'identity' ? 'email' : 'username'); }
+  if (inSearch) return;
+  if (ctrl && k.toLowerCase() === 'e') { e.preventDefault(); return editItem(); }
+  if (ctrl && k.toLowerCase() === 'd') { e.preventDefault(); return it.deletedAt ? null : toggleFav(); }
+  if (ctrl && k.toLowerCase() === 'o' && it.url) { e.preventDefault(); await call('vault-open', { id: it.id }); return renderSidebar(); }
+  if (k === 'Delete') { e.preventDefault(); return it.deletedAt ? purgeItem() : trashItem(); }
+}));
+
+$('#newBtn').onclick = () => newItem();
+
+// ---------- start ----------
+(async () => {
+  const st = await api.invoke('vault-status');
+  S.clear = st.clear || 30; S.min = st.minMaster || 10;
+  if (st.status === 'unlocked') { await call('vault-list'); enterApp(); }
+  else showLock(st.status);
+})();
