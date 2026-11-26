@@ -73,6 +73,9 @@ textarea.field { height: auto; min-height: 90px; padding: 10px 12px; resize: ver
 .lock-icon { width: 58px; height: 58px; margin: 0 auto 4px; border-radius: 16px; display: grid; place-items: center; background: var(--accentSoft); color: var(--accent); }
 .lock-icon svg { width: 30px; height: 30px; }
 .fine { font-size: 12px; color: var(--muted); }
+.linkbtn { color: var(--accent); font-size: 13px; text-decoration: underline; justify-self: center; padding: 2px 6px; }
+.set-h { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 14px 0 2px; }
+.btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
 .strength { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); text-align: left; }
 .strength .bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .strength i { height: 4px; border-radius: 4px; background: var(--line); transition: background .2s; }
@@ -157,6 +160,14 @@ textarea.field { height: auto; min-height: 90px; padding: 10px 12px; resize: ver
 .metaline { color: var(--muted); font-size: 12px; display: flex; gap: 16px; flex-wrap: wrap; padding: 4px 2px; }
 .hist { padding: 9px 10px 9px 16px; display: grid; grid-template-columns: 1fr auto; align-items: center; border-top: 1px solid var(--line2); }
 .hist .when { font-size: 12px; color: var(--muted); }
+
+.val.totp { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 600; letter-spacing: .06em; color: var(--accent); }
+.ring { position: relative; width: 30px; height: 30px; display: grid; place-items: center; }
+.ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke: var(--line); stroke-width: 3; }
+.ring #totpArc { stroke: var(--accent); stroke-dasharray: 94.25; stroke-linecap: round; transition: stroke-dashoffset 1s linear; }
+.ring.low #totpArc { stroke: var(--danger); }
+.ring b { font-size: 10.5px; color: var(--muted); letter-spacing: 0; font-weight: 600; }
 
 /* ---------- editor ---------- */
 .ed { display: grid; gap: 14px; }

@@ -23,6 +23,29 @@
 
 <p align="center"><img src="screenshots/top-panel.png" width="720" alt="Panel docked at the top of the screen"></p>
 
+## Password manager
+
+Open it from the tray (**Password vault**) or press **Ctrl + Shift + Space** for quick access from anywhere.
+
+- **Encrypted vault:** your master password is turned into a key with scrypt, and everything is encrypted with AES-256-GCM. The vault never leaves your PC.
+- **Logins, secure notes, cards and identities,** with folders, tags, favorites, custom fields, password history and a trash you can restore from.
+- **Two-factor codes (TOTP):** paste a site's setup key and the app shows the rotating 6-digit code.
+- **Password generator** with a strength meter.
+- **Quick access (Ctrl + Shift + Space):** search, then press Enter to copy the password, Shift + Enter for the username, Alt + Enter for the 2FA code.
+- **Backup & import:** encrypted backups you can restore on a new PC; import from Chrome, Edge, Brave, Firefox, Bitwarden or 1Password (CSV).
+- **Safe copying:** copied passwords are cleared after 30 seconds and kept out of Windows clipboard history.
+- **Auto-lock** after inactivity, when you lock Windows, or when the PC sleeps.
+
+### Browser extension (Chrome, Edge, Brave)
+
+Fills your logins into websites, and only on the site each login belongs to.
+
+1. In Clipboard Panel: **Password vault → Settings → Browser extension**, turn it on, and click **Open extension folder**.
+2. In your browser, open `chrome://extensions` (or `edge://extensions` / `brave://extensions`), turn on **Developer mode**, click **Load unpacked**, and pick that folder.
+3. Click the padlock icon in the toolbar, press **Connect**, and approve the browser in Clipboard Panel (the codes must match).
+
+Then use the padlock icon, or press **Ctrl + Shift + L** on a login page.
+
 ## Hotkeys
 
 | Key | Action |
@@ -30,6 +53,7 @@
 | **Alt + C** | Open the clipboard |
 | **Alt + S** | Take a screenshot of an area |
 | **Alt + Space** | Search apps and files |
+| **Ctrl + Shift + Space** | Password quick access |
 | **Esc** | Close the panel |
 
 ## Install

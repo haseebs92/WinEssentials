@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Quick access</title>
+<link rel="stylesheet" href="vault.css">
+<link rel="stylesheet" href="launcher.css">
+</head>
+<body>
+<div id="box">
+  <form id="bar" autocomplete="off">
+    <span class="lead" data-icon="search" id="lead"></span>
+    <input id="q" placeholder="Search passwords" spellcheck="false" autocomplete="off">
+    <kbd>Esc</kbd>
+  </form>
+  <div id="res" role="listbox"></div>
+  <div id="foot"></div>
+</div>
+<script src="vault-schema.js"></script>
+<script src="ui-common.js"></script>
+<script src="launcher.js"></script>
+</body>
+</html>

@@ -1,14 +1,18 @@
 // Vault service: every vault operation the UI can ask for, as IPC handlers in the main process.
 // The UI (panel tab, vault window) never holds the key; it gets item summaries, and full items only on request.
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { Vault, generate } = require('./vault');
 const { TYPES, normalize, searchText, displayTitle, strength } = require('./vault-schema');
+const totp = require('./totp');
+const { importCsv, exportCsv, fingerprint, hostOf } = require('./vault-io');
 
 const TRASH_DAYS = 30;
 const REAUTH_MS = 2 * 60 * 1000;   // sensitive actions need the master password again after this
 const MIN_MASTER = 10;
 
-function createVaultService({ ipcMain, shell, file, settings, copySecret, broadcast }) {
+function createVaultService({ ipcMain, shell, file, settings, copySecret, broadcast, dialogs }) {
   const vault = new Vault(file);
   let lockTimer, reauthUntil = 0, failures = 0, blockedUntil = 0, lastGenerated = '';
 
@@ -52,15 +56,17 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     s.copyable = TYPES[it.type].fields.filter(f => f.copy && it[f.key]).map(f => f.key);
     s.username = it.type === 'login' ? it.username : '';
     s.hasPassword = it.type === 'login' && !!it.password;
+    s.hasTotp = it.type === 'login' && !!it.totp;
     return s;
   }
   const listing = () => ({ items: items().map(summary), folders: vault.data.folders });
 
   // ---------- IPC ----------
-  const handle = (name, fn) => ipcMain.handle(name, async (_e, arg) => {
+  // { passive: true } = polling calls that must not count as activity (else auto-lock never fires)
+  const handle = (name, fn, { passive } = {}) => ipcMain.handle(name, async (_e, arg) => {
     try {
       const out = await fn(arg || {});
-      touch();
+      if (!passive) touch();
       return out || {};
     } catch (e) { return { error: e.message, reauth: !!e.reauth }; } // messages only; never secrets, never logged
   });
@@ -115,6 +121,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
       lastUsed: old ? old.lastUsed : 0, deletedAt: old ? old.deletedAt : 0 });
     next.custom = next.custom.map(c => ({ ...c, id: c.id || crypto.randomUUID() }));
     if (next.folderId && !vault.data.folders.some(f => f.id === next.folderId)) next.folderId = null;
+    if (next.totp) totp.parse(next.totp); // reject a mistyped authenticator key now, not when a code is needed
     if (!displayTitle(next).trim() || (!next.title.trim() && next.type !== 'login')) throw new Error('Give it a name.');
     // password history: keep what it was before every change
     if (old && old.type === 'login' && old.password && old.password !== next.password) {
@@ -171,6 +178,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     let v;
     if (customId) v = (it.custom.find(c => c.id === customId) || {}).value;
     else if (historyIndex != null) v = (it.history[historyIndex] || {}).password;
+    else if (field === 'totp' && it.totp) v = totp.code(it.totp).code;
     else if (TYPES[it.type].fields.some(f => f.key === field && f.copy)) v = it[field];
     if (!v) throw new Error('Nothing to copy.');
     copySecret(v, settings().clipClear);
@@ -178,6 +186,9 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     vault.save();
     return listing();
   });
+
+  // Current code only; the authenticator key itself never leaves this process for this call.
+  handle('vault-totp', ({ id }) => { need(); const it = find(id); if (!it.totp) throw new Error('No authenticator key.'); return totp.code(it.totp); }, { passive: true });
 
   handle('vault-open', ({ id }) => {
     need();
@@ -205,7 +216,124 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     reauthUntil = Date.now() + REAUTH_MS;
   });
 
-  return { lock, touch, get unlocked() { return vault.unlocked; } };
+  // ---------- backup, restore, import, export ----------
+  const stamp = () => new Date().toISOString().slice(0, 10);
+  const looksLikeVault = p => {
+    try { const f = JSON.parse(fs.readFileSync(p, 'utf8')); return !!(f && f.kdf && f.iv && f.tag && f.data && (f.v === 1 || f.v === 2)); } catch { return false; }
+  };
+  const BACKUP = [{ name: 'Clipboard Panel backup', extensions: ['cpvault'] }, { name: 'All files', extensions: ['*'] }];
+
+  // Backup = the encrypted vault file itself, so it's protected by the master password at backup time.
+  handle('vault-backup', async () => {
+    need();
+    vault.save();
+    const to = await dialogs.save({ title: 'Save encrypted backup', defaultPath: `Passwords backup ${stamp()}.cpvault`, filters: BACKUP });
+    if (!to) return { cancelled: true };
+    fs.copyFileSync(file, to);
+    return { path: to };
+  });
+
+  // New PC: put a backup in place as the vault, then unlock it with that backup's master password.
+  handle('vault-backup-install', async () => {
+    if (vault.exists()) throw new Error('A vault already exists here. Unlock it and use Restore to merge the backup in.');
+    const from = await dialogs.open({ title: 'Choose a backup', filters: BACKUP });
+    if (!from) return { cancelled: true };
+    if (!looksLikeVault(from)) throw new Error('That file isn’t a Clipboard Panel backup.');
+    fs.copyFileSync(from, file);
+    return { restored: true };
+  });
+
+  // Existing vault: merge a backup in. Newer edits win; nothing is deleted.
+  let pendingRestore = null;
+  handle('vault-backup-pick', async () => {
+    need();
+    const from = await dialogs.open({ title: 'Choose a backup to merge', filters: BACKUP });
+    if (!from) return { cancelled: true };
+    if (!looksLikeVault(from)) throw new Error('That file isn’t a Clipboard Panel backup.');
+    pendingRestore = from;
+    return { name: path.basename(from) };
+  });
+  handle('vault-backup-merge', async ({ password }) => {
+    need();
+    if (!pendingRestore) throw new Error('Choose a backup first.');
+    const b = new Vault(pendingRestore);
+    try { await b.unlock(String(password || '')); } catch (e) { throw new Error(/Wrong/.test(e.message) ? 'Wrong password for that backup.' : e.message); }
+    const data = b.data; b.lock(); pendingRestore = null;
+    let added = 0, updated = 0;
+    for (const f of data.folders || []) if (f && f.id && !vault.data.folders.some(x => x.id === f.id)) vault.data.folders.push({ id: String(f.id), name: String(f.name || 'Folder').slice(0, 100) });
+    for (const raw of data.items || []) {
+      const it = normalize(raw);
+      const cur = items().find(x => x.id === it.id);
+      if (!cur) { items().push(it); added++; } else if (it.updated > cur.updated) { Object.assign(cur, it); updated++; }
+    }
+    vault.save();
+    return { ...listing(), added, updated };
+  });
+
+  handle('vault-import', async () => {
+    need();
+    const from = await dialogs.open({ title: 'Import passwords (CSV)', filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (!from) return { cancelled: true };
+    if (fs.statSync(from).size > 50 * 1024 * 1024) throw new Error('That file is too large to be a password export.');
+    const { format, items: incoming } = importCsv(fs.readFileSync(from, 'utf8'));
+    const seen = new Set(items().filter(x => !x.deletedAt).map(fingerprint));
+    let added = 0, skipped = 0;
+    for (const raw of incoming) {
+      let folderId = null;
+      if (raw.folder) {
+        let f = vault.data.folders.find(x => x.name.toLowerCase() === String(raw.folder).toLowerCase());
+        if (!f) { f = { id: crypto.randomUUID(), name: String(raw.folder).slice(0, 100) }; vault.data.folders.push(f); }
+        folderId = f.id;
+      }
+      const it = normalize({ ...raw, id: crypto.randomUUID(), folderId, created: Date.now(), updated: Date.now() });
+      it.custom = it.custom.map(c => ({ ...c, id: crypto.randomUUID() }));
+      if (it.totp) { try { totp.parse(it.totp); } catch { it.notes = (it.notes ? it.notes + '\n' : '') + 'Imported authenticator key (invalid): ' + it.totp; it.totp = ''; } }
+      const fp = fingerprint(it);
+      if (seen.has(fp)) { skipped++; continue; }
+      seen.add(fp); items().push(it); added++;
+    }
+    vault.save();
+    return { ...listing(), format, added, skipped };
+  });
+
+  // Plain-text export: master password required again; the UI warns before calling this.
+  handle('vault-export-csv', async () => {
+    need(); needReauth();
+    const to = await dialogs.save({ title: 'Export (unencrypted CSV)', defaultPath: `Passwords export ${stamp()}.csv`, filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (!to) return { cancelled: true };
+    fs.writeFileSync(to, '\uFEFF' + exportCsv(items(), vault.data.folders), 'utf8');
+    return { path: to, count: items().filter(x => !x.deletedAt).length };
+  });
+
+  // ---------- browser autofill (called by autofill-server.js, never by pages) ----------
+  // A login matches a page when both share the same site (registrable domain), e.g. github.com matches
+  // gist.github.com, but github.com.evil.io does not. Only logins for the page's own site are ever returned.
+  const SLD = new Set(['co', 'com', 'net', 'org', 'gov', 'ac', 'edu']);
+  const site = host => { const p = host.split('.'); return p.length > 2 && SLD.has(p[p.length - 2]) && p[p.length - 1].length === 2 ? p.slice(-3).join('.') : p.slice(-2).join('.'); };
+  const siteOf = h => (/^\d+(\.\d+){3}$/.test(h) ? h : site(h)); // IP addresses only match themselves
+  const pageSite = url => { if (!/^https?:\/\//i.test(String(url))) return ''; const h = hostOf(url); return h ? siteOf(h) : ''; };
+  const matchesPage = (it, url) => { const p = pageSite(url); const h = hostOf(it.url || ''); return !!p && !!h && siteOf(h) === p; };
+  const autofill = {
+    status: () => (vault.unlocked ? 'unlocked' : vault.exists() ? 'locked' : 'none'),
+    list(url) {
+      need();
+      touch();
+      return items().filter(it => !it.deletedAt && it.type === 'login' && (it.username || it.password) && matchesPage(it, url))
+        .sort((a, b) => b.lastUsed - a.lastUsed || a.title.localeCompare(b.title))
+        .map(it => ({ id: it.id, title: displayTitle(it), username: it.username }));
+    },
+    fill(id, url) {
+      need();
+      const it = find(id);
+      if (it.deletedAt || it.type !== 'login' || !matchesPage(it, url)) throw new Error('That login isn’t for this site.');
+      it.lastUsed = Date.now();
+      vault.save();
+      touch();
+      return { username: it.username, password: it.password, totp: it.totp ? totp.code(it.totp).code : '', site: pageSite(url) };
+    },
+  };
+
+  return { lock, touch, autofill, get unlocked() { return vault.unlocked; } };
 }
 
 module.exports = { createVaultService };

@@ -5,6 +5,8 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const { Vault, generate } = require('./vault');
 const { createVaultService } = require('./vault-service');
 const { strength, normalize, searchText } = require('./vault-schema');
+const { parseCsv, importCsv } = require('./vault-io');
+const totp = require('./totp');
 
 const MASTER = 'correct horse battery staple';
 
@@ -17,11 +19,11 @@ function writeV1(file, pw, data) {
   fs.writeFileSync(file, JSON.stringify({ v: 1, kdf: { ...kdf, salt: salt.toString('base64') }, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: enc.toString('base64') }));
 }
 
-function service(file) {
+function service(file, dialogs = {}) {
   const handlers = {}, copied = [], events = [];
   const settings = { vaultLock: 5, clipClear: 30 };
   const svc = createVaultService({ ipcMain: { handle: (n, fn) => { handlers[n] = fn; } }, shell: { openExternal: u => copied.push('open:' + u) },
-    file, settings: () => settings, copySecret: v => copied.push(v), broadcast: ch => events.push(ch) });
+    file, settings: () => settings, copySecret: v => copied.push(v), broadcast: ch => events.push(ch), dialogs });
   const call = (n, arg) => handlers[n](null, arg);
   return { svc, call, copied, events };
 }
@@ -168,6 +170,142 @@ function service(file) {
     svc.lock(); r = await call('vault-unlock', { password: MASTER });
     assert(!r.items.some(i => i.id === anc.id), 'trash older than 30 days purged on unlock');
     console.log('ok - trash auto-empties after 30 days');
+
+    // ---- TOTP ----
+    await call('vault-save', { item: { type: 'login', title: 'With 2FA', totp: 'JBSWY3DPEHPK3PXP' } });
+    const tf = (await call('vault-list')).items.find(i => i.title === 'With 2FA');
+    assert(tf.hasTotp && !JSON.stringify(tf).includes('JBSWY3DPEHPK3PXP') && !tf.search.includes('jbswy'), 'key not in listing/search');
+    const tc = await call('vault-totp', { id: tf.id });
+    assert.match(tc.code, /^\d{6}$/); assert.strictEqual(tc.code, totp.code('JBSWY3DPEHPK3PXP').code);
+    await call('vault-copy', { id: tf.id, field: 'totp' });
+    assert.match(copied.at(-1), /^\d{6}$/, 'copying the TOTP field copies the code, not the key');
+    assert.match((await call('vault-save', { item: { type: 'login', title: 'Bad 2FA', totp: 'not a key!' } })).error, /valid authenticator/);
+    console.log('ok - TOTP: live code, copy gives the code, bad keys rejected, key never listed');
+
+    // ---- CSV parsing / formats ----
+    assert.deepStrictEqual(parseCsv('a,b\r\n"x, y","line1\nline2"\r\n"q""uote",\n'), [['a', 'b'], ['x, y', 'line1\nline2'], ['q"uote', '']]);
+    const chrome = importCsv('name,url,username,password,note\nGitHub,https://github.com/login,octo,pw1,hi\n');
+    assert.strictEqual(chrome.format, 'Chrome / Edge / Brave');
+    assert.deepStrictEqual([chrome.items[0].title, chrome.items[0].password, chrome.items[0].notes], ['GitHub', 'pw1', 'hi']);
+    const ff = importCsv('"url","username","password","httpRealm"\n"https://www.reddit.com","u","p",""\n');
+    assert.strictEqual(ff.format, 'Firefox'); assert.strictEqual(ff.items[0].title, 'reddit.com');
+    const bw = importCsv('folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\nWork,1,login,Jira,,PIN: 1234,0,https://jira.example,me,pw,JBSWY3DPEHPK3PXP\n,,note,Wifi,router pw,,,,,,\n');
+    assert.strictEqual(bw.format, 'Bitwarden');
+    assert.deepStrictEqual([bw.items[0].folder, bw.items[0].favorite, bw.items[0].totp, bw.items[0].custom[0].label, bw.items[1].type], ['Work', true, 'JBSWY3DPEHPK3PXP', 'PIN', 'note']);
+    const op = importCsv('Title,Website,Username,Password,One-time password,Favorite status,Archived status,Tags,Notes\nAmazon,amazon.com,a@b.c,pw,,true,false,shop;home,\n');
+    assert.strictEqual(op.format, '1Password'); assert.deepStrictEqual(op.items[0].tags, ['shop', 'home']);
+    assert.throws(() => importCsv('foo,bar\n1,2\n'), /Unrecognized/);
+    console.log('ok - CSV parser and Chrome/Edge/Brave, Firefox, Bitwarden, 1Password formats');
+
+    // ---- import / export / backup / restore through the service ----
+    const csvIn = path.join(dir, 'in.csv');
+    fs.writeFileSync(csvIn, 'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\nWork,1,login,Jira,,PIN: 1234,0,https://jira.example,me,pw,\nWork,,login,Confluence,,,0,https://wiki.example,me,pw2,\n');
+    const io = service(path.join(dir, 'io.json'), { open: async () => csvIn, save: async o => path.join(dir, o.defaultPath) });
+    await io.call('vault-create', { password: MASTER });
+    let ir = await io.call('vault-import');
+    assert.deepStrictEqual([ir.added, ir.skipped, ir.format, ir.folders.map(x => x.name).join()], [2, 0, 'Bitwarden', 'Work']);
+    ir = await io.call('vault-import');
+    assert.deepStrictEqual([ir.added, ir.skipped, ir.folders.length], [0, 2, 1], 're-import skips duplicates, reuses folder');
+
+    const ex = await io.call('vault-export-csv'); // fresh vault: still inside the re-auth window
+    const back = importCsv(fs.readFileSync(ex.path, 'utf8'));
+    assert.strictEqual(back.format, 'Clipboard Panel');
+    assert.deepStrictEqual(back.items.map(i => [i.title, i.password, i.folder]).sort(), [['Confluence', 'pw2', 'Work'], ['Jira', 'pw', 'Work']]);
+    assert.strictEqual(back.items.find(i => i.title === 'Jira').custom[0].value, '1234');
+    const realNow2 = Date.now; Date.now = () => realNow2() + 3 * 60 * 1000;
+    assert((await io.call('vault-export-csv')).reauth, 'plain-text export needs the master password again');
+    Date.now = realNow2;
+    console.log('ok - import (folders, de-dup) and CSV export round-trip; export needs re-auth');
+
+    const bk = await io.call('vault-backup');
+    assert(fs.existsSync(bk.path) && !fs.readFileSync(bk.path, 'utf8').includes('Jira'), 'backup is encrypted');
+    const other = service(path.join(dir, 'other.json'), { open: async () => bk.path });
+    await other.call('vault-create', { password: 'another long master phrase 42' });
+    await other.call('vault-save', { item: { type: 'note', title: 'Mine', notes: 'keep me' } });
+    assert(!(await other.call('vault-backup-pick')).error);
+    assert.match((await other.call('vault-backup-merge', { password: 'wrong one' })).error, /Wrong password for that backup/);
+    await other.call('vault-backup-pick');
+    let rr = await other.call('vault-backup-merge', { password: MASTER });
+    assert.deepStrictEqual([rr.added, rr.updated, rr.items.length], [2, 0, 3], 'merged without deleting');
+    await other.call('vault-backup-pick');
+    rr = await other.call('vault-backup-merge', { password: MASTER });
+    assert.deepStrictEqual([rr.added, rr.updated], [0, 0], 'restoring twice changes nothing');
+    const fresh = service(path.join(dir, 'fresh.json'), { open: async () => bk.path });
+    assert((await fresh.call('vault-backup-install')).restored);
+    assert.strictEqual((await fresh.call('vault-unlock', { password: MASTER })).items.length, 2, 'new PC: restore then unlock with the backup password');
+    assert.match((await fresh.call('vault-backup-install')).error, /already exists/);
+    const junk = path.join(dir, 'junk.cpvault'); fs.writeFileSync(junk, '{"hello":1}');
+    assert.match((await service(path.join(dir, 'f2.json'), { open: async () => junk }).call('vault-backup-install')).error, /Clipboard Panel backup/);
+    console.log('ok - encrypted backup, merge restore, new-PC restore, junk files refused');
+
+    // ---- browser autofill: site matching, pairing, relay ----
+    const af = service(path.join(dir, 'af.json'));
+    await af.call('vault-create', { password: MASTER });
+    for (const [title, url] of [['GitHub', 'https://github.com/login'], ['GitHub work', 'gist.github.com'], ['BBC', 'https://www.bbc.co.uk'], ['Router', 'http://192.168.1.1']]) {
+      await af.call('vault-save', { item: { type: 'login', title, url, username: title.toLowerCase(), password: 'pw-' + title } });
+    }
+    await af.call('vault-save', { item: { type: 'note', title: 'github.com note' } });
+    const A = af.svc.autofill;
+    const names = url => A.list(url).map(l => l.title).sort();
+    assert.deepStrictEqual(names('https://github.com/session'), ['GitHub', 'GitHub work'], 'same site incl. subdomains');
+    assert.deepStrictEqual(names('https://api.github.com/x'), ['GitHub', 'GitHub work']);
+    assert.deepStrictEqual(names('https://github.com.evil.io/'), [], 'look-alike domain gets nothing');
+    assert.deepStrictEqual(names('https://evilgithub.com/'), []);
+    assert.deepStrictEqual(names('https://news.bbc.co.uk/'), ['BBC'], 'two-part TLDs (co.uk) handled');
+    assert.deepStrictEqual(names('https://other.co.uk/'), [], 'co.uk is not one site');
+    assert.deepStrictEqual(names('http://192.168.1.1/admin'), ['Router'], 'IP addresses match exactly');
+    assert.deepStrictEqual(names('file:///C:/x.html'), [], 'non-web pages get nothing');
+    assert(!JSON.stringify(A.list('https://github.com')).includes('pw-'), 'list never includes passwords');
+    const gh = A.list('https://github.com')[0];
+    assert.strictEqual(A.fill(gh.id, 'https://github.com/login').password, 'pw-GitHub');
+    assert.throws(() => A.fill(gh.id, 'https://evil.io/'), /isn’t for this site/, 'never fills a login into another site');
+    console.log('ok - autofill site matching (subdomains, look-alikes, co.uk, IPs) and per-site fill');
+
+    const { createAutofillServer } = require('./autofill-server');
+    let stored = [], asked = [];
+    const T1 = crypto.randomBytes(32).toString('hex');
+    const srv = createAutofillServer({ autofill: A, tokens: () => stored, saveTokens: t => { stored = t; },
+      approve: async (code, browser) => { asked.push([code, browser]); return asked.length === 1; }, onUnlock: () => asked.push('unlock') });
+    assert.strictEqual((await srv.handle({ token: 'short', type: 'list' })).error, 'bad-request');
+    assert.strictEqual((await srv.handle({ token: T1, type: 'list', url: 'https://github.com' })).error, 'not-paired', 'unknown browser gets nothing');
+    assert((await srv.handle({ token: T1, type: 'pair', browser: 'Brave<script>' })).paired);
+    const hash1 = crypto.createHash('sha256').update(T1).digest('hex');
+    assert.deepStrictEqual(asked[0], [(hash1.slice(0, 3) + '-' + hash1.slice(3, 6)).toUpperCase(), 'Bravescript'], 'prompt shows the token code; name sanitized');
+    assert.strictEqual(stored[0].hash, hash1); assert(!JSON.stringify(stored).includes(T1), 'only the token hash is stored');
+    const T2 = crypto.randomBytes(32).toString('hex');
+    assert.strictEqual((await srv.handle({ token: T2, type: 'pair' })).error, 'denied', 'user said no');
+    const lr = await srv.handle({ token: T1, type: 'list', url: 'https://github.com' });
+    assert.deepStrictEqual([lr.status, lr.logins.length], ['unlocked', 2]);
+    const fr = await srv.handle({ token: T1, type: 'fill', id: gh.id, url: 'https://github.com' });
+    assert.deepStrictEqual([fr.username, fr.password, fr.site], ['github', 'pw-GitHub', 'github.com']);
+    assert.strictEqual((await srv.handle({ token: T1, type: 'fill', id: gh.id, url: 'https://evil.io' })).error, 'failed');
+    af.svc.lock();
+    assert.deepStrictEqual(await srv.handle({ token: T1, type: 'list', url: 'https://github.com' }), { status: 'locked' }, 'locked vault: status only');
+    await srv.handle({ token: T1, type: 'unlock' });
+    assert.strictEqual(asked.at(-1), 'unlock');
+    console.log('ok - autofill pairing (approve / deny, hashed tokens), locked vault, wrong-site fill refused');
+
+    // native-host.js speaks the browser's framing and relays over a real named pipe
+    const net = require('net'), { execFileSync } = require('child_process');
+    const pipe = '\\\\.\\pipe\\cp-test-' + crypto.randomBytes(6).toString('hex');
+    await af.call('vault-unlock', { password: MASTER });
+    const real = createAutofillServer({ pipe, autofill: A, tokens: () => stored, saveTokens: () => {}, approve: async () => false, onUnlock: () => {} });
+    real.start();
+    await new Promise(r => setTimeout(r, 200));
+    const frame = o => { const b = Buffer.from(JSON.stringify(o)); const h = Buffer.alloc(4); h.writeUInt32LE(b.length); return Buffer.concat([h, b]); };
+    const host = msg => new Promise((res, rej) => {
+      const p = require('child_process').spawn(process.execPath, [path.join(__dirname, 'native-host.js'), '--pipe=' + pipe]);
+      const chunks = []; p.stdout.on('data', c => chunks.push(c)); p.on('error', rej);
+      p.on('close', () => { const b = Buffer.concat(chunks); res(JSON.parse(b.subarray(4, 4 + b.readUInt32LE(0)).toString())); });
+      p.stdin.end(frame(msg));
+    });
+    const viaHost = await host({ token: T1, type: 'list', url: 'https://gist.github.com/' });
+    assert.deepStrictEqual(viaHost.logins.map(l => l.title).sort(), ['GitHub', 'GitHub work']);
+    assert.strictEqual((await host({ token: T2, type: 'list', url: 'https://github.com' })).error, 'not-paired');
+    real.stop();
+    await new Promise(r => setTimeout(r, 100));
+    assert.strictEqual((await host({ token: T1, type: 'list', url: 'https://github.com' })).error, 'not-installed', 'app not listening: clear error');
+    console.log('ok - native-host.js relays browser-framed messages over the pipe');
 
     // ---- generator & strength ----
     for (const [opts, len, re] of [[{}, 20, /^[^l1IO0o]+$/], [{ length: 8, symbols: false }, 8, /^[A-Za-z0-9]+$/], [{ length: 64, avoidAmbiguous: false }, 64, /./],

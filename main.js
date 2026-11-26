@@ -1,10 +1,11 @@
-const { app, BrowserWindow, clipboard, screen, ipcMain, desktopCapturer, Menu, Tray, nativeImage, nativeTheme, globalShortcut, shell, net, powerMonitor, session } = require('electron');
+const { app, BrowserWindow, clipboard, screen, ipcMain, desktopCapturer, Menu, Tray, nativeImage, nativeTheme, globalShortcut, shell, net, powerMonitor, session, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const { autoUpdater } = require('electron-updater');
 const { createVaultService } = require('./vault-service');
+const { createAutofillServer } = require('./autofill-server');
 const { execFile, spawn } = require('child_process');
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -15,7 +16,7 @@ const imgDir = path.join(dir, 'img');
 const dataFile = path.join(dir, 'data.json');
 fs.mkdirSync(imgDir, { recursive: true });
 
-const data = { settings: { max: 30, position: 'right', startup: true, hover: true, vaultLock: 5, clipClear: 30, theme: 'system', vaultProtect: true }, clips: [], shots: [] };
+const data = { settings: { max: 30, position: 'right', startup: true, hover: true, vaultLock: 5, clipClear: 30, theme: 'system', vaultProtect: true, autofill: false, autofillTokens: [] }, clips: [], shots: [] };
 try {
   const saved = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
   Object.assign(data.settings, saved.settings);
@@ -119,6 +120,7 @@ function showPanel(view, focus) {
 // Fade out first, then hide: the window's last painted frame is then invisible, so the next show
 // can't flash a stale full panel before the slide-in starts (that was the stutter).
 function hidePanel() {
+  if (quitting || !win || win.isDestroyed()) return;
   if (!win.isVisible() || hideTimer) return;
   sticky = false;
   win.webContents.send('hiding');
@@ -126,7 +128,7 @@ function hidePanel() {
 }
 
 function hover() {
-  if (capturing || menuOpen || sticky) return;
+  if (quitting || !win || win.isDestroyed() || capturing || menuOpen || sticky) return;
   const p = screen.getCursorScreenPoint();
   if (!win.isVisible() || hideTimer) { if (data.settings.hover && inTrigger(p)) showPanel(); return; }
   const b = win.getBounds();
@@ -497,7 +499,13 @@ function copySecret(v, seconds = 30) {
 }
 
 const broadcast = (ch, arg) => BrowserWindow.getAllWindows().forEach(w => w.webContents.send(ch, arg));
-const vaultSvc = createVaultService({ ipcMain, shell, file: path.join(dir, 'vault.json'), settings: () => data.settings, copySecret, broadcast });
+// File pickers for backup / restore / import / export, attached to whichever window asked.
+const parentWin = () => BrowserWindow.getFocusedWindow() || vaultWin || undefined;
+const dialogs = {
+  save: async opts => { const r = await dialog.showSaveDialog(parentWin(), { ...opts, defaultPath: path.join(app.getPath('documents'), opts.defaultPath) }); return r.canceled ? null : r.filePath; },
+  open: async opts => { const r = await dialog.showOpenDialog(parentWin(), { ...opts, properties: ['openFile'] }); return r.canceled ? null : r.filePaths[0]; },
+};
+const vaultSvc = createVaultService({ ipcMain, shell, file: path.join(dir, 'vault.json'), settings: () => data.settings, copySecret, broadcast, dialogs });
 powerMonitor.on('lock-screen', vaultSvc.lock);
 powerMonitor.on('suspend', vaultSvc.lock);
 
@@ -519,7 +527,84 @@ function openVaultWindow() {
   vaultWin.on('closed', () => { vaultWin = null; });
 }
 nativeTheme.on('updated', () => { if (vaultWin && !vaultWin.isDestroyed()) vaultWin.setTitleBarOverlay(overlay()); });
-ipcMain.on('vault-window', () => { hidePanel(); openVaultWindow(); });
+ipcMain.on('vault-window', () => { hidePanel(); launcher?.hide(); openVaultWindow(); });
+
+// Quick launcher: floating vault search on a global shortcut. Hides when it loses focus.
+let launcher = null;
+function toggleLauncher() {
+  if (launcher && !launcher.isDestroyed() && launcher.isVisible()) return launcher.hide();
+  const W = 700, H = 480;
+  if (!launcher || launcher.isDestroyed()) {
+    launcher = new BrowserWindow({ width: W, height: H, show: false, frame: false, transparent: true, resizable: false, alwaysOnTop: true,
+      skipTaskbar: true, hasShadow: false, webPreferences: { preload: path.join(__dirname, 'preload.js') } });
+    launcher.setAlwaysOnTop(true, 'pop-up-menu');
+    launcher.loadFile('launcher.html');
+    launcher.on('blur', () => { if (!quitting && !launcher.isDestroyed()) launcher.hide(); });
+  }
+  launcher.setContentProtection(!!data.settings.vaultProtect);
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  launcher.setBounds({ x: Math.round(d.x + (d.width - W) / 2), y: Math.round(d.y + d.height * 0.16), width: W, height: H });
+  const reveal = () => { launcher.show(); launcher.focus(); launcher.webContents.send('launcher-shown'); };
+  if (launcher.webContents.isLoading()) launcher.webContents.once('did-finish-load', reveal); else reveal();
+}
+ipcMain.on('launcher-hide', () => { if (launcher && !launcher.isDestroyed()) launcher.hide(); });
+
+// ---------- browser autofill (see autofill-server.js for the trust model) ----------
+const EXTENSION_ID = 'cmenaldehmfdnmaghjdffcjcffdhfpoi'; // fixed by the public key in browser-extension/manifest.json
+const HOST_NAME = 'com.clipboardpanel.vault';
+const BROWSERS = { Chrome: 'Google\\Chrome', Edge: 'Microsoft\\Edge', Brave: 'BraveSoftware\\Brave-Browser', Chromium: 'Chromium' };
+const unpacked = p => (app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked', p) : path.join(__dirname, p));
+const extensionDir = unpacked('browser-extension');
+const pipeName = '\\\\.\\pipe\\clipboard-panel-' + crypto.createHash('sha256').update(dir).digest('hex').slice(0, 16);
+const hostDir = path.join(dir, 'native-messaging');
+
+const autofillServer = createAutofillServer({
+  pipe: pipeName,
+  autofill: vaultSvc.autofill,
+  tokens: () => data.settings.autofillTokens || [],
+  saveTokens: t => { data.settings.autofillTokens = t; save(); },
+  approve: async (code, browser) => {
+    app.focus({ steal: true });
+    const r = await dialog.showMessageBox({ type: 'question', title: 'Clipboard Panel', buttons: ['Allow', 'Deny'], defaultId: 1, cancelId: 1, noLink: true,
+      message: `Allow ${browser} to fill your passwords?`,
+      detail: `The Clipboard Panel browser extension is asking to connect.\n\nOnly allow it if you just clicked Connect in the extension and it shows this code:\n\n      ${code}` });
+    return r.response === 0;
+  },
+  onUnlock: () => { if (!(launcher && !launcher.isDestroyed() && launcher.isVisible())) toggleLauncher(); },
+});
+
+// Registers our native messaging host for the current user only (HKCU), or removes it.
+function setBrowserIntegration(on) {
+  const reg = args => new Promise(res => execFile('reg.exe', args, { windowsHide: true }, err => res(!err)));
+  if (on) {
+    fs.mkdirSync(hostDir, { recursive: true });
+    const bat = path.join(hostDir, 'host.bat');
+    fs.writeFileSync(bat, `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${process.execPath}" "${unpacked('native-host.js')}" --pipe=${pipeName} %*\r\n`);
+    const manifest = path.join(hostDir, HOST_NAME + '.json');
+    fs.writeFileSync(manifest, JSON.stringify({ name: HOST_NAME, description: 'Clipboard Panel password autofill', path: bat, type: 'stdio',
+      allowed_origins: [`chrome-extension://${EXTENSION_ID}/`] }, null, 2));
+    autofillServer.start();
+    return Promise.all(Object.values(BROWSERS).map(b => reg(['add', `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`, '/ve', '/t', 'REG_SZ', '/d', manifest, '/f'])));
+  }
+  autofillServer.stop();
+  return Promise.all(Object.values(BROWSERS).map(b => reg(['delete', `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`, '/f'])));
+}
+const autofillState = () => ({ enabled: !!data.settings.autofill, running: autofillServer.running, extensionDir, extensionId: EXTENSION_ID,
+  browsers: (data.settings.autofillTokens || []).map(t => ({ id: t.hash.slice(0, 12), browser: t.browser, added: t.added })) });
+ipcMain.handle('vault-autofill-state', () => autofillState());
+ipcMain.handle('vault-autofill-set', async (_e, { enabled }) => {
+  data.settings.autofill = !!enabled;
+  if (!enabled) data.settings.autofillTokens = []; // turning it off forgets every paired browser
+  save();
+  await setBrowserIntegration(!!enabled);
+  return autofillState();
+});
+ipcMain.handle('vault-autofill-revoke', (_e, { id }) => {
+  data.settings.autofillTokens = (data.settings.autofillTokens || []).filter(t => t.hash.slice(0, 12) !== id);
+  save();
+  return autofillState();
+});
+ipcMain.handle('vault-autofill-folder', () => { shell.openPath(extensionDir); clipboard.writeText(extensionDir); return {}; });
 
 // ---------- auto-update (GitHub Releases, see README) ----------
 // Downloads in the background; installs when the app quits, or right away via "Restart to update".
@@ -547,8 +632,9 @@ ipcMain.on('clear', () => {
   data.clips = data.clips.filter(x => x.pinned);
   save();
 });
+const PAGE_SETTINGS = ['max', 'position', 'hover', 'startup', 'vaultLock', 'clipClear', 'theme', 'vaultProtect'];
 ipcMain.on('settings', (_e, patch) => {
-  Object.assign(data.settings, patch);
+  for (const k of PAGE_SETTINGS) if (patch && k in patch) data.settings[k] = patch[k];
   data.settings.max = Math.max(1, Math.min(500, parseInt(data.settings.max) || 30));
   data.settings.vaultLock = Math.max(1, Math.min(240, parseInt(data.settings.vaultLock) || 5));
   data.settings.clipClear = Math.max(5, Math.min(300, parseInt(data.settings.clipClear) || 30));
@@ -556,6 +642,7 @@ ipcMain.on('settings', (_e, patch) => {
   data.settings.vaultProtect = !!data.settings.vaultProtect;
   nativeTheme.themeSource = data.settings.theme;
   if (vaultWin && !vaultWin.isDestroyed()) vaultWin.setContentProtection(data.settings.vaultProtect);
+  if (launcher && !launcher.isDestroyed()) launcher.setContentProtection(data.settings.vaultProtect);
   vaultSvc.touch();
   data.clips = trim(data.clips);
   data.shots = trim(data.shots);
@@ -584,7 +671,7 @@ app.whenReady().then(() => {
   });
   win.setAlwaysOnTop(true, 'screen-saver');
   win.loadFile('index.html');
-  win.on('blur', () => { if (sticky && !menuOpen) hidePanel(); });
+  win.on('blur', () => { if (!quitting && sticky && !menuOpen) hidePanel(); });
 
   // Hotkeys open the panel focused ("sticky"): it stays until Esc, the hotkey again, or clicking elsewhere.
   const toggle = view => (win.isVisible() && sticky ? hidePanel() : showPanel(view, true));
@@ -592,12 +679,13 @@ app.whenReady().then(() => {
     ['Alt+C', 'Clipboard', () => toggle('clip')],
     ['Alt+S', 'Screenshot', capture],
     ['Alt+Space', 'Search', () => toggle('search')],
+    ['Control+Shift+Space', 'Password quick access', toggleLauncher],
   ];
   tray = new Tray(trayIcon());
   tray.setToolTip('Clipboard Panel');
   const taken = keys.filter(([key, , fn]) => !globalShortcut.register(key, fn)).map(k => k[0]);
   tray.setContextMenu(Menu.buildFromTemplate([
-    ...keys.map(([key, label, fn]) => ({ label: `${label}  (${key}${taken.includes(key) ? ' - taken by another app' : ''})`, click: fn })),
+    ...keys.map(([key, label, fn]) => ({ label: `${label}  (${key.replace('Control', 'Ctrl')}${taken.includes(key) ? ' - taken by another app' : ''})`, click: fn })),
     { label: 'Password vault', click: openVaultWindow },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
@@ -608,6 +696,7 @@ app.whenReady().then(() => {
     content: `${taken.join(', ')} is used by another program. Close that program and restart Clipboard Panel.` });
   applyStartup();
   checkUpdates();
+  if (data.settings.autofill) setBrowserIntegration(true);
   setInterval(checkUpdates, 4 * 60 * 60 * 1000);
   scanApps();
   setInterval(scanApps, 10 * 60 * 1000);
@@ -622,5 +711,8 @@ app.on('web-contents-created', (_e, wc) => {
 });
 app.whenReady().then(() => session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false)));
 
-app.on('window-all-closed', e => e.preventDefault());
+// While quitting, windows close one by one and fire blur; handlers must not touch destroyed windows.
+let quitting = false;
+app.on('before-quit', () => { quitting = true; });
+app.on('window-all-closed', e => { if (!quitting) e.preventDefault(); });
 app.on('will-quit', () => globalShortcut.unregisterAll());

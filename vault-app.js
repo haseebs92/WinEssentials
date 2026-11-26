@@ -2,50 +2,11 @@
 // The key never comes here; item secrets only arrive for the one item being viewed/edited and are
 // dropped from memory and the DOM on lock.
 'use strict';
-const { TYPES, strength } = window.VaultSchema;
+const { TYPES, strength } = window.VaultSchema; // ui-common.js: ICONS, ic, esc, hue, tile, applyIcons
 
 // ---------- tiny helpers ----------
 const $ = s => document.querySelector(s);
-const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ICONS = {
-  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
-  search: '<circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.3-4.3"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
-  dice: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.2"/><circle cx="15.5" cy="15.5" r="1.2"/><circle cx="15.5" cy="8.5" r="1.2"/><circle cx="8.5" cy="15.5" r="1.2"/><circle cx="12" cy="12" r="1.2"/>',
-  keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M10 13h4M7 16h10"/>',
-  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
-  star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r="1.2"/>',
-  note: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M16 13H8M16 17H8M10 9H8"/>',
-  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
-  id: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2.5"/><path d="M5.5 16.5a4 4 0 0 1 7 0M14 9h4M14 13h4"/>',
-  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
-  tag: '<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
-  trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>',
-  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
-  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
-  eyeoff: '<path d="M10.7 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
-  ext: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
-  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
-  restore: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
-  x: '<path d="M18 6 6 18M6 6l12 12"/>',
-  regen: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
-  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
-  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
-};
-const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
-document.querySelectorAll('[data-icon]').forEach(el => { el.insertAdjacentHTML('afterbegin', ic(el.dataset.icon)); });
-const hue = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
-const TYPE_COLOR = { note: '#d4880f', card: '#7b5cf0', identity: '#13a3a3' };
-const tile = (it, lg) => {
-  const cls = 'tile' + (lg ? ' lg' : '');
-  if (it.type !== 'login') return `<span class="${cls}" style="background:${TYPE_COLOR[it.type]}">${ic(TYPES[it.type].icon)}</span>`;
-  const n = it.title || '?';
-  return `<span class="${cls}" style="background:hsl(${hue(n)} 52% 44%)">${esc((n.match(/[a-z0-9]/i) || ['?'])[0].toUpperCase())}</span>`;
-};
+applyIcons();
 const when = t => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never');
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
 
@@ -133,6 +94,7 @@ function showLock(status) {
   $('#lp1').placeholder = setup ? `Master password (${S.min}+ characters)` : 'Master password';
   $('#lp1').autocomplete = setup ? 'new-password' : 'current-password';
   $('#lockBtn').textContent = setup ? 'Create vault' : 'Unlock';
+  $('#lockRestore').hidden = !setup;
   $('#lockFine').textContent = setup ? "There's no reset: if you forget it, nobody (including us) can recover your data." : '';
   $('#lp1').value = $('#lp2').value = ''; $('#lockErr').textContent = '';
   meter($('#lpStrength'), '');
@@ -143,6 +105,12 @@ function meter(el, pw) {
   el.dataset.s = pw ? s.score : '';
   el.querySelector('span').textContent = pw ? s.label : '';
 }
+$('#lockRestore').onclick = run(async () => {
+  const r = await call('vault-backup-install');
+  if (r.cancelled) return;
+  showLock('locked');
+  $('#lockText').textContent = 'Backup restored. Unlock it with the master password it was made with.';
+});
 $('#lp1').addEventListener('input', () => { if (S.status === 'none') meter($('#lpStrength'), $('#lp1').value); });
 $('#lockForm').onsubmit = async e => {
   e.preventDefault();
@@ -168,6 +136,7 @@ function enterApp() {
 }
 function onLocked() {
   if (S.status === 'locked') return;
+  clearInterval(totpTimer);
   closeAllModals();
   const keep = { clear: S.clear, min: S.min, sort: S.sort };
   S = { ...fresh(), ...keep };          // drop every item and secret from memory
@@ -339,7 +308,29 @@ function meterHtml(pw) {
   const s = strength(pw);
   return `<div class="strength" data-s="${s.score}"><div class="bars"><i></i><i></i><i></i><i></i></div><span>${s.label}</span></div>`;
 }
+function totpRow() {
+  return `<div class="f"><div class="lbl">One-time code</div><div class="val totp"><span id="totpCode" class="mono">··· ···</span>
+    <span class="ring" id="totpRing"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15"/><circle cx="18" cy="18" r="15" id="totpArc"/></svg><b id="totpSec"></b></span></div>
+    <div class="acts"><button class="ibtn" data-copy="totp" title="Copy code">${ic('copy')}</button></div></div>`;
+}
+let totpTimer;
+function startTotp() {
+  clearInterval(totpTimer);
+  const it = S.item;
+  if (!it || !it.totp || S.mode !== 'view') return;
+  const tick = async () => {
+    const r = await api.invoke('vault-totp', { id: it.id });
+    if (S.item !== it || !$('#totpCode')) return clearInterval(totpTimer);
+    if (r.error) { $('#totpCode').textContent = 'Invalid key'; return clearInterval(totpTimer); }
+    $('#totpCode').textContent = r.code.length === 6 ? r.code.slice(0, 3) + ' ' + r.code.slice(3) : r.code;
+    $('#totpSec').textContent = r.remaining;
+    $('#totpArc').style.strokeDashoffset = String(94.25 * (1 - r.remaining / r.period));
+    $('#totpRing').classList.toggle('low', r.remaining <= 5);
+  };
+  tick(); totpTimer = setInterval(tick, 1000);
+}
 function renderDetail() {
+  clearInterval(totpTimer);
   const d = $('#detail');
   if (S.mode !== 'view') return renderEditor();
   const it = S.item;
@@ -349,7 +340,7 @@ function renderDetail() {
   }
   const T = TYPES[it.type];
   const folder = S.folders.find(f => f.id === it.folderId);
-  const fields = T.fields.filter(f => it[f.key]).map(f => fieldRow({ label: f.label, value: it[f.key], secret: f.kind === 'secret', url: f.kind === 'url',
+  const fields = T.fields.filter(f => it[f.key]).map(f => f.kind === 'totp' ? totpRow() : fieldRow({ label: f.label, value: it[f.key], secret: f.kind === 'secret', url: f.kind === 'url',
     copy: `data-copy="${f.key}"`, revealKey: f.key, extra: f.key === 'password' ? meterHtml(it.password) : '' })).join('');
   const custom = it.custom.map(c => fieldRow({ label: c.label || 'Field', value: c.value, secret: c.secret, copy: `data-copy-custom="${esc(c.id)}"`, revealKey: 'c:' + c.id })).join('');
   const hist = it.history.map((h, i) => `<div class="hist"><div><div class="when">Changed ${esc(when(h.changedAt))}</div>
@@ -371,6 +362,7 @@ function renderDetail() {
     ${hist ? `<div class="card"><div class="card-h">${ic('history')} Password history</div>${hist}</div>` : ''}
     <div class="metaline"><span>Created ${esc(when(it.created))}</span><span>Edited ${esc(when(it.updated))}</span><span>Last used ${esc(when(it.lastUsed))}</span></div>
   </div>`;
+  startTotp();
 }
 $('#detail').addEventListener('click', run(async e => {
   const t = e.target, it = S.item;
@@ -394,7 +386,7 @@ async function copyField(key) {
   if (!it || !it[key]) return;
   await call('vault-copy', { id: it.id, field: key });
   const f = TYPES[it.type].fields.find(x => x.key === key);
-  toast(f.kind === 'secret' ? `${f.label} copied · clears in ${S.clear}s` : `${f.label} copied`);
+  toast(f.kind === 'secret' || f.kind === 'totp' ? `${f.label} copied · clears in ${S.clear}s` : `${f.label} copied`);
   renderSidebar();
 }
 async function toggleFav() { await call('vault-favorite', { id: S.item.id }); S.item.favorite = !S.item.favorite; renderAll(); renderDetail(); }
@@ -433,6 +425,8 @@ function renderEditor() {
   const fieldInput = f => {
     const v = esc(e[f.key] || '');
     if (f.kind === 'multiline') return `<label class="l">${esc(f.label)}<textarea class="field" data-k="${f.key}" rows="3" spellcheck="false">${v}</textarea></label>`;
+    if (f.kind === 'totp') return `<label class="l">Authenticator key (TOTP)<input class="field mono" type="password" data-k="totp" value="${v}" autocomplete="off" spellcheck="false"
+      placeholder="Setup key from the site, or an otpauth:// link"></label>`;
     if (f.kind === 'secret') return `<label class="l">${esc(f.label)}<div class="pw">
         <input class="field mono" type="password" data-k="${f.key}" value="${v}" autocomplete="off" spellcheck="false">
         <button type="button" class="btn ghost icon-btn" data-peek title="Show / hide">${ic('eye')}</button>
@@ -580,20 +574,85 @@ $('#tbSettings').onclick = run(async () => {
       <div class="set-row"><div>Auto-lock<div class="d">Lock after this many idle minutes.</div></div><input class="field" type="number" min="1" max="240" id="stLock" value="${st.vaultLock}"></div>
       <div class="set-row"><div>Clear clipboard<div class="d">Seconds before a copied secret is wiped.</div></div><input class="field" type="number" min="5" max="300" id="stClear" value="${st.clipClear}"></div>
       <div class="set-row"><div>Hide vault from screenshots<div class="d">Screen captures and shares show a blank window.</div></div><label class="switch"><input type="checkbox" id="stProt" ${st.vaultProtect ? 'checked' : ''}></label></div>
-      ${S.status === 'unlocked' ? `<div class="set-row"><div>Master password<div class="d">Re-encrypts the vault with a new key.</div></div><button class="btn ghost" id="stMaster">Change…</button></div>` : ''}
+      ${S.status === 'unlocked' ? `<div class="set-row"><div>Master password<div class="d">Re-encrypts the vault with a new key.</div></div><button class="btn ghost" id="stMaster">Change…</button></div>
+      <div class="set-h">Backup &amp; import</div>
+      <div class="set-row"><div>Encrypted backup<div class="d">A copy of your vault, locked with your current master password.</div></div>
+        <div class="btnrow"><button class="btn ghost" id="stBackup">Back up…</button><button class="btn ghost" id="stRestore">Restore…</button></div></div>
+      <div class="set-row"><div>Import<div class="d">CSV from Chrome, Edge, Brave, Firefox, Bitwarden or 1Password. Duplicates are skipped.</div></div><button class="btn ghost" id="stImport">Import CSV…</button></div>
+      <div class="set-row"><div>Export<div class="d">Unencrypted CSV. Anyone with the file can read every password.</div></div><button class="btn danger" id="stExport">Export CSV…</button></div>` : ''}
     </div>
+    <div class="set-h">Browser extension</div><div id="afBox"></div>
     <div class="foot"><button class="btn primary" data-x>Done</button></div>`, {
     onMount: (m, close) => {
+      drawAutofill(m.querySelector('#afBox'));
       m.querySelectorAll('[data-theme]').forEach(b => { b.onclick = () => { api.send('settings', { theme: b.dataset.theme }); m.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b)); }; });
       m.querySelector('#stLock').onchange = e => api.send('settings', { vaultLock: e.target.value });
       m.querySelector('#stClear').onchange = e => { api.send('settings', { clipClear: e.target.value }); S.clear = Math.max(5, Math.min(300, +e.target.value || 30)); };
       m.querySelector('#stProt').onchange = e => api.send('settings', { vaultProtect: e.target.checked });
       const mb = m.querySelector('#stMaster');
       if (mb) mb.onclick = () => { close(); changeMasterBox(); };
+      const on = (id, fn) => { const b = m.querySelector(id); if (b) b.onclick = run(fn); };
+      on('#stBackup', async () => { const r = await call('vault-backup'); if (!r.cancelled) toast('Encrypted backup saved: ' + r.path.split(/[\\/]/).pop()); });
+      on('#stRestore', async () => { const r = await call('vault-backup-pick'); if (!r.cancelled) { close(); restoreBox(r.name); } });
+      on('#stImport', async () => {
+        const r = await call('vault-import');
+        if (r.cancelled) return;
+        renderAll();
+        toast(`Imported ${r.added} item${r.added === 1 ? '' : 's'} from ${r.format}${r.skipped ? ` · ${r.skipped} duplicate${r.skipped === 1 ? '' : 's'} skipped` : ''}`, { ms: 5000 });
+      });
+      on('#stExport', async () => {
+        if (!(await confirmBox('Export without encryption?', 'The CSV file will contain every password in plain text. Store it somewhere safe and delete it when you’re done.', { ok: 'Export anyway', danger: true }))) return;
+        const r = await call('vault-export-csv');
+        if (!r.cancelled) toast(`Exported ${r.count} items. Delete the file when you’re done with it.`, { ms: 6000 });
+      });
       m.querySelector('[data-x]').onclick = () => close();
     },
   });
 });
+// Browser autofill settings: on/off, how to install the extension, which browsers are approved.
+async function drawAutofill(box) {
+  const st = await api.invoke('vault-autofill-state');
+  box.innerHTML = `<div class="set-row"><div>Fill passwords in Chrome, Edge and Brave<div class="d">Off by default. Each browser must be approved once. Only the current site's logins are ever shared.</div></div>
+      <label class="switch"><input type="checkbox" id="afOn" ${st.enabled ? 'checked' : ''}></label></div>
+    ${st.enabled ? `<div class="set-row" style="display:block"><div>Install the extension (once per browser)</div>
+      <ol class="d" style="margin:6px 0 8px;padding-left:18px;line-height:1.7">
+        <li>Open <b>chrome://extensions</b> (Edge: edge://extensions, Brave: brave://extensions) and turn on <b>Developer mode</b>.</li>
+        <li>Click <b>Load unpacked</b> and choose the extension folder (the button below opens it and copies its path).</li>
+        <li>Click the padlock in the toolbar, press <b>Connect</b>, and approve it here.</li></ol>
+      <button class="btn ghost" id="afFolder">${ic('folder')}Open extension folder</button></div>
+      <div class="set-row" style="display:block"><div>Approved browsers</div>${st.browsers.length ? st.browsers.map(b => `<div class="set-row" style="padding:6px 0">
+        <span>${esc(b.browser)} <span class="d">· since ${esc(new Date(b.added).toLocaleDateString())}</span></span><button class="btn ghost" data-revoke="${esc(b.id)}">Remove</button></div>`).join('')
+        : '<div class="d">None yet.</div>'}</div>` : ''}`;
+  box.querySelector('#afOn').onchange = run(async e => {
+    e.target.disabled = true;
+    await call('vault-autofill-set', { enabled: e.target.checked });
+    toast(e.target.checked ? 'Browser integration on' : 'Browser integration off. Approved browsers were removed.');
+    drawAutofill(box);
+  });
+  const fb = box.querySelector('#afFolder');
+  if (fb) fb.onclick = run(async () => { await call('vault-autofill-folder'); toast('Folder opened · path copied'); });
+  box.querySelectorAll('[data-revoke]').forEach(b => { b.onclick = run(async () => { await call('vault-autofill-revoke', { id: b.dataset.revoke }); toast('Browser removed'); drawAutofill(box); }); });
+}
+function restoreBox(name) {
+  modal(`<h3>Restore from backup</h3><p class="muted" style="margin:0">Merging <b>${esc(name)}</b> into your vault. Items you don't have are added; items edited more recently in the backup are updated. Nothing is deleted.</p>
+    <form class="ed"><input type="password" class="field" id="rsPw" placeholder="That backup's master password" autocomplete="off">
+    <div class="err" id="rsErr"></div>
+    <div class="foot"><button type="button" class="btn ghost" data-x>Cancel</button><button class="btn primary">Restore</button></div></form>`, {
+    onMount: (m, close) => {
+      m.querySelector('[data-x]').onclick = () => close();
+      m.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const btn = m.querySelector('button.primary');
+        btn.disabled = true; btn.textContent = 'Restoring…';
+        try {
+          const r = await call('vault-backup-merge', { password: m.querySelector('#rsPw').value });
+          close(); renderAll();
+          toast(`Restored: ${r.added} added, ${r.updated} updated`, { ms: 5000 });
+        } catch (x) { m.querySelector('#rsErr').textContent = x.message; btn.disabled = false; btn.textContent = 'Restore'; }
+      };
+    },
+  });
+}
 function changeMasterBox() {
   modal(`<h3>Change master password</h3>
     <form class="ed"><input type="password" class="field" id="cmCur" placeholder="Current master password" autocomplete="current-password">
@@ -623,7 +682,7 @@ function changeMasterBox() {
 const SHORTCUTS = [
   ['Ctrl F  or  /', 'Search'], ['↑ ↓', 'Move through items'], ['Enter', 'Copy password / card number'],
   ['Ctrl Shift C', 'Copy username'], ['Ctrl O', 'Open website'], ['Ctrl N', 'New item'], ['Ctrl E', 'Edit'], ['Ctrl S', 'Save'],
-  ['Ctrl D', 'Favorite'], ['Del', 'Move to trash'], ['Ctrl G', 'Password generator'], ['Ctrl L', 'Lock'], ['Esc', 'Cancel / close / clear search'], ['?', 'This list'],
+  ['Ctrl Shift Space', 'Quick access from anywhere'], ['Ctrl D', 'Favorite'], ['Del', 'Move to trash'], ['Ctrl G', 'Password generator'], ['Ctrl L', 'Lock'], ['Esc', 'Cancel / close / clear search'], ['?', 'This list'],
 ];
 $('#tbHelp').onclick = () => modal(`<h3>Keyboard shortcuts</h3><div class="keys">${SHORTCUTS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}</div>
   <div class="foot"><button class="btn primary" data-x>Close</button></div>`, { onMount: (m, close) => { m.querySelector('[data-x]').onclick = () => close(); } });
