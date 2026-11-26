@@ -14,7 +14,7 @@ const imgDir = path.join(dir, 'img');
 const dataFile = path.join(dir, 'data.json');
 fs.mkdirSync(imgDir, { recursive: true });
 
-const data = { settings: { max: 30, position: 'right', startup: false, hover: true }, clips: [], shots: [] };
+const data = { settings: { max: 30, position: 'right', startup: true, hover: true }, clips: [], shots: [] };
 try {
   const saved = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
   Object.assign(data.settings, saved.settings);
@@ -444,8 +444,10 @@ function remove(list, it) {
   save();
 }
 
+// Hotkeys only work while the app runs, so the installed app starts with Windows by default.
+// Dev runs (npm start) never touch startup: their path changes, leaving dead entries behind.
 function applyStartup() {
-  app.setLoginItemSettings({ openAtLogin: !!data.settings.startup, path: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] });
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!data.settings.startup });
 }
 
 // 32x32 tray icon drawn in code: blue tile with a white clipboard.
@@ -533,14 +535,16 @@ app.whenReady().then(() => {
   ];
   tray = new Tray(trayIcon());
   tray.setToolTip('Clipboard Panel');
+  const taken = keys.filter(([key, , fn]) => !globalShortcut.register(key, fn)).map(k => k[0]);
   tray.setContextMenu(Menu.buildFromTemplate([
-    ...keys.map(([key, label, fn]) => ({
-      label: `${label}  (${key}${globalShortcut.register(key, fn) ? '' : ' - taken by another app'})`, click: fn,
-    })),
+    ...keys.map(([key, label, fn]) => ({ label: `${label}  (${key}${taken.includes(key) ? ' - taken by another app' : ''})`, click: fn })),
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ]));
   tray.on('click', () => showPanel(undefined, true));
+  // Another program already owns a hotkey (e.g. a launcher using Alt+Space): say so instead of failing silently.
+  if (taken.length) tray.displayBalloon({ title: 'Hotkey unavailable',
+    content: `${taken.join(', ')} is used by another program. Close that program and restart Clipboard Panel.` });
   applyStartup();
   checkUpdates();
   setInterval(checkUpdates, 4 * 60 * 60 * 1000);

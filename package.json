@@ -1,7 +1,7 @@
 {
   "name": "clipboard-panel",
   "productName": "Clipboard Panel",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Edge-hover clipboard history and region screenshot panel",
   "main": "main.js",
   "scripts": {
