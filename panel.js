@@ -49,6 +49,7 @@ $('q').oninput = () => view === 'search' ? runSearch() : view === 'vault' ? draw
 addEventListener('focus', () => { if (view === 'search') $('q').focus(); });
 
 $('gear').onclick = () => {
+  loadHotkeys();
   $('sMax').value = D.settings.max; $('sPos').value = D.settings.position; $('sStart').checked = D.settings.startup; $('sHover').checked = D.settings.hover; $('sLock').value = D.settings.vaultLock;
   $('settings').hidden = false;
 };
@@ -72,7 +73,7 @@ function drawUpdate(u) {
 api.invoke('update-state').then(drawUpdate);
 api.on('update', drawUpdate);
 $('uBtn').onclick = () => api.send(U.state === 'ready' ? 'install-update' : 'check-update');
-$('sDone').onclick = () => { $('settings').hidden = true; };
+$('sDone').onclick = () => { stopRecording(); $('settings').hidden = true; };
 
 addEventListener('keydown', e => {
   if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('q').focus(); $('q').select(); }
@@ -346,6 +347,65 @@ $('vcSave').onclick = async () => {
   } catch (x) { $('vcErr').textContent = x.message; } finally { $('vcSave').disabled = false; }
 };
 api.on('vault-locked', () => { VS = { status: 'locked', items: [] }; closeEditor(); closeChange(); drawVault(); });
+
+// ---------- keyboard shortcuts (rules in hotkeys.js, registration in main.js) ----------
+let HK = { keys: {}, taken: [] }, recording = null;
+const NAV_KEY = { clip: 'clip', shot: 'shot', search: 'search', vault: 'vault' };
+const NAV_LABEL = { clip: 'Clipboard', shot: 'Screenshots (shortcut captures)', search: 'Search apps & files', vault: 'Passwords (shortcut opens the vault)' };
+async function loadHotkeys() { HK = await api.invoke('hotkeys-get'); drawHotkeys(); }
+function drawHotkeys(err) {
+  const k = HK.keys;
+  $('hkList').innerHTML = Hotkeys.ACTIONS.map(a => `<div class="hk"><span>${esc(a.label)}</span>
+      <button class="hkb${k[a.id] ? '' : ' off'}${HK.taken.includes(a.id) ? ' bad' : ''}${recording === a.id ? ' rec' : ''}" data-hk="${a.id}"
+        title="Click, then press the new keys. Esc cancels, Backspace turns it off.">${recording === a.id ? 'Press keys…' : esc(Hotkeys.display(k[a.id]))}</button></div>`).join('')
+    + `<div class="hk"><span>Fill login in browser</span><button class="hkb" id="hkExt" title="Set in your browser. Click to copy the address of its shortcut settings.">Ctrl + Shift + L</button></div>`;
+  const e = $('hkErr');
+  e.className = err ? 'e' : '';
+  e.textContent = err || (recording ? 'Esc cancels · Backspace turns it off' : HK.taken.length ? 'Red = used by another program. Pick another.' : 'Click a shortcut to change it.');
+  document.querySelectorAll('.nav').forEach(b => {
+    const key = k[NAV_KEY[b.dataset.view]];
+    b.title = NAV_LABEL[b.dataset.view] + (key ? ` (${Hotkeys.display(key)})` : '');
+  });
+}
+async function startRecording(id) {
+  recording = id;
+  await api.invoke('hotkeys-pause', { on: true }); // so the current shortcuts don't fire while you press new ones
+  drawHotkeys();
+}
+async function stopRecording() {
+  if (!recording) return;
+  recording = null;
+  HK = await api.invoke('hotkeys-pause', { on: false });
+  drawHotkeys();
+}
+async function saveHotkey(id, accel) {
+  recording = null;
+  const r = await api.invoke('hotkeys-set', { id, accel });
+  if (r.keys) HK = r;
+  drawHotkeys(r.error);
+  if (!r.error) toast(accel ? 'Shortcut saved' : 'Shortcut turned off', 1200);
+}
+$('hkList').addEventListener('click', e => {
+  if (e.target.closest('#hkExt')) {
+    // Pages can't write the clipboard (all page permissions are denied), so the main process copies this fixed address.
+    return api.invoke('hotkeys-ext-page').then(r => drawHotkeys(`Copied ${r.address}. Paste it into your browser's address bar to change the autofill shortcut.`));
+  }
+  const b = e.target.closest('[data-hk]');
+  if (b) recording === b.dataset.hk ? stopRecording() : startRecording(b.dataset.hk);
+});
+$('hkReset').onclick = async () => { recording = null; HK = await api.invoke('hotkeys-reset'); drawHotkeys(); toast('Shortcuts reset', 1200); };
+// Capture phase: while recording, keys go to the recorder only (not to Esc-closes-panel etc).
+addEventListener('keydown', e => {
+  if (!recording) return;
+  e.preventDefault(); e.stopPropagation();
+  const plain = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+  if (plain && e.key === 'Escape') return stopRecording();
+  if (plain && (e.key === 'Backspace' || e.key === 'Delete')) return saveHotkey(recording, '');
+  const accel = Hotkeys.fromEvent(e);
+  if (accel) saveHotkey(recording, accel); // null while only modifiers are held
+}, true);
+api.on('hiding', () => { if (recording) stopRecording(); });
+loadHotkeys();
 
 api.invoke('state').then(d => { D = d; render(); });
 api.on('data', d => { D = d; render(); });

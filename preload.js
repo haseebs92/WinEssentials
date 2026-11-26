@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const SEND = new Set(['copy', 'capture', 'hide', 'keepOpen', 'clear', 'settings', 'menu', 'drop', 'open', 'reveal',
   'check-update', 'install-update', 'capture-done', 'capture-ready', 'vault-window', 'launcher-hide']);
-const INVOKE = new Set(['state', 'find', 'icon', 'update-state']);
+const INVOKE = new Set(['state', 'find', 'icon', 'update-state', 'hotkeys-get', 'hotkeys-set', 'hotkeys-reset', 'hotkeys-pause', 'hotkeys-ext-page']);
 const ON = new Set(['data', 'shown', 'hiding', 'update', 'img', 'vault-locked', 'launcher-shown']);
 const isVault = ch => /^vault-[a-z-]+$/.test(ch); // vault-service.js handlers
 

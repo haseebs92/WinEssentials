@@ -119,6 +119,19 @@
   /* settings */
   #settings { position: absolute; inset: 0; background: rgba(8,12,22,.6); display: grid; place-items: center; z-index: 5; }
   #settings[hidden] { display: none; }
+  #settings .sheet { max-height: calc(100% - 20px); overflow: auto; }
+  .kh { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px; }
+  .hk { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #cbd5e1; }
+  .hkb { min-width: 132px; height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(255,255,255,.07); border: 1px solid var(--line); color: var(--text); font: 12.5px "Segoe UI", sans-serif; }
+  .hkb:hover { border-color: var(--accent2); }
+  .hkb.rec { border-color: var(--accent); background: rgba(59,130,246,.22); }
+  .hkb.off { color: var(--muted); }
+  .hkb.bad { border-color: #f87171; color: #fca5a5; }
+  .hkfoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+  #hkErr { color: var(--muted); }
+  #hkErr.e { color: #fca5a5; }
+  .linkb { color: var(--muted); text-decoration: underline; font-size: 12px; flex: none; }
+  .linkb:hover { color: var(--text); }
   .sheet { width: min(360px, 92%); background: #1b2436; border: 1px solid rgba(96,165,250,.35); border-radius: 14px; padding: 18px 20px; display: grid; gap: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
   .sheet h2 { margin: 0; font-size: 18px; }
   .sheet label { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #cbd5e1; }
@@ -209,7 +222,10 @@
       <label>Show when mouse touches the screen edge <input type="checkbox" id="sHover"></label>
       <label>Launch at Windows startup <input type="checkbox" id="sStart"></label>
       <label>Lock passwords after idle (minutes) <input type="number" id="sLock" min="1" max="240"></label>
-      <div class="hint">Pinned items don't count toward the limit. Hotkeys: Alt+C clipboard · Alt+S screenshot · Alt+Space search · Alt+V passwords</div>
+      <div class="hint">Pinned items don't count toward the limit.</div>
+      <div class="kh">Keyboard shortcuts</div>
+      <div id="hkList"></div>
+      <div class="hkfoot"><span id="hkErr"></span><button class="linkb" id="hkReset">Reset to defaults</button></div>
       <div class="upd"><span id="uText">Version</span><button class="btn" id="uBtn">Check for updates</button></div>
       <div class="row">
         <button class="btn danger" id="sClear">Clear history</button>
@@ -249,6 +265,7 @@
   <div id="toast">Copied</div>
 </div>
 
+<script src="hotkeys.js"></script>
 <script src="panel.js"></script>
 </body>
 </html>

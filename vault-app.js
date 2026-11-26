@@ -682,10 +682,15 @@ function changeMasterBox() {
 const SHORTCUTS = [
   ['Ctrl F  or  /', 'Search'], ['↑ ↓', 'Move through items'], ['Enter', 'Copy password / card number'],
   ['Ctrl Shift C', 'Copy username'], ['Ctrl O', 'Open website'], ['Ctrl N', 'New item'], ['Ctrl E', 'Edit'], ['Ctrl S', 'Save'],
-  ['Alt V', 'Open this window from anywhere'], ['Ctrl Shift Space', 'Quick access from anywhere'], ['Ctrl D', 'Favorite'], ['Del', 'Move to trash'], ['Ctrl G', 'Password generator'], ['Ctrl L', 'Lock'], ['Esc', 'Cancel / close / clear search'], ['?', 'This list'],
+ ['Ctrl D', 'Favorite'], ['Del', 'Move to trash'], ['Ctrl G', 'Password generator'], ['Ctrl L', 'Lock'], ['Esc', 'Cancel / close / clear search'], ['?', 'This list'],
 ];
-$('#tbHelp').onclick = () => modal(`<h3>Keyboard shortcuts</h3><div class="keys">${SHORTCUTS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}</div>
+$('#tbHelp').onclick = run(async () => {
+  const { keys } = await api.invoke('hotkeys-get');
+  const global = [[keys.vault, 'Open this window from anywhere'], [keys.quick, 'Quick access from anywhere']].filter(([k]) => k).map(([k, d]) => [Hotkeys.display(k), d]);
+  modal(`<h3>Keyboard shortcuts</h3><div class="keys">${[...global, ...SHORTCUTS].map(([k, d]) => `<kbd>${esc(k)}</kbd><span>${esc(d)}</span>`).join('')}</div>
+  <p class="muted" style="margin:0;font-size:12.5px">Change the global ones in Clipboard Panel → Settings → Keyboard shortcuts.</p>
   <div class="foot"><button class="btn primary" data-x>Close</button></div>`, { onMount: (m, close) => { m.querySelector('[data-x]').onclick = () => close(); } });
+});
 
 function move(delta) {
   const rows = [...document.querySelectorAll('#items .row')];

@@ -6,6 +6,7 @@ const { Worker } = require('worker_threads');
 const { autoUpdater } = require('electron-updater');
 const { createVaultService } = require('./vault-service');
 const { createAutofillServer } = require('./autofill-server');
+const Hotkeys = require('./hotkeys');
 const { execFile, spawn } = require('child_process');
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -16,7 +17,7 @@ const imgDir = path.join(dir, 'img');
 const dataFile = path.join(dir, 'data.json');
 fs.mkdirSync(imgDir, { recursive: true });
 
-const data = { settings: { max: 30, position: 'right', startup: true, hover: true, vaultLock: 5, clipClear: 30, theme: 'system', vaultProtect: true, autofill: false, autofillTokens: [] }, clips: [], shots: [] };
+const data = { settings: { max: 30, position: 'right', startup: true, hover: true, vaultLock: 5, clipClear: 30, theme: 'system', vaultProtect: true, autofill: false, autofillTokens: [], hotkeys: {} }, clips: [], shots: [] };
 try {
   const saved = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
   Object.assign(data.settings, saved.settings);
@@ -673,27 +674,13 @@ app.whenReady().then(() => {
   win.loadFile('index.html');
   win.on('blur', () => { if (!quitting && sticky && !menuOpen) hidePanel(); });
 
-  // Hotkeys open the panel focused ("sticky"): it stays until Esc, the hotkey again, or clicking elsewhere.
-  const toggle = view => (win.isVisible() && sticky ? hidePanel() : showPanel(view, true));
-  const keys = [
-    ['Alt+C', 'Clipboard', () => toggle('clip')],
-    ['Alt+S', 'Screenshot', capture],
-    ['Alt+Space', 'Search', () => toggle('search')],
-    ['Control+Shift+Space', 'Password quick access', toggleLauncher],
-    ['Alt+V', 'Password vault', () => { hidePanel(); launcher?.hide(); openVaultWindow(); }],
-  ];
   tray = new Tray(trayIcon());
   tray.setToolTip('Clipboard Panel');
-  const taken = keys.filter(([key, , fn]) => !globalShortcut.register(key, fn)).map(k => k[0]);
-  tray.setContextMenu(Menu.buildFromTemplate([
-    ...keys.map(([key, label, fn]) => ({ label: `${label}  (${key.replace('Control', 'Ctrl')}${taken.includes(key) ? ' - taken by another app' : ''})`, click: fn })),
-    { type: 'separator' },
-    { label: 'Quit', click: () => app.quit() },
-  ]));
   tray.on('click', () => showPanel(undefined, true));
+  const taken = registerHotkeys();
   // Another program already owns a hotkey (e.g. a launcher using Alt+Space): say so instead of failing silently.
-  if (taken.length) tray.displayBalloon({ title: 'Hotkey unavailable',
-    content: `${taken.join(', ')} is used by another program. Close that program and restart Clipboard Panel.` });
+  if (taken.length) tray.displayBalloon({ title: 'Shortcut unavailable',
+    content: `${taken.map(id => Hotkeys.display(Hotkeys.effective(data.settings.hotkeys)[id])).join(', ')} is used by another program. Pick another in Settings → Keyboard shortcuts.` });
   applyStartup();
   checkUpdates();
   if (data.settings.autofill) setBrowserIntegration(true);
@@ -702,6 +689,66 @@ app.whenReady().then(() => {
   setInterval(scanApps, 10 * 60 * 1000);
   setInterval(poll, 700);
   setInterval(hover, 60);
+});
+
+// ---------- global shortcuts (rules in hotkeys.js; chosen in Settings) ----------
+// Shortcut-opened panels are "sticky": they stay until Esc, the shortcut again, or clicking elsewhere.
+const togglePanel = view => (win.isVisible() && sticky ? hidePanel() : showPanel(view, true));
+const HOTKEY_RUN = {
+  clip: () => togglePanel('clip'),
+  shot: () => capture(),
+  search: () => togglePanel('search'),
+  quick: () => toggleLauncher(),
+  vault: () => { hidePanel(); if (launcher && !launcher.isDestroyed()) launcher.hide(); openVaultWindow(); },
+};
+let hotkeysPaused = false, hotkeysTaken = [], pauseTimer;
+function registerHotkeys() {
+  globalShortcut.unregisterAll();
+  const keys = Hotkeys.effective(data.settings.hotkeys);
+  hotkeysTaken = hotkeysPaused ? [] : Hotkeys.ACTIONS.filter(a => keys[a.id] && !globalShortcut.register(keys[a.id], HOTKEY_RUN[a.id])).map(a => a.id);
+  if (tray && !tray.isDestroyed()) {
+    tray.setContextMenu(Menu.buildFromTemplate([
+      ...Hotkeys.ACTIONS.map(a => ({ label: `${a.label}${keys[a.id] ? `  (${Hotkeys.display(keys[a.id])}${hotkeysTaken.includes(a.id) ? ', taken by another app' : ''})` : ''}`, click: HOTKEY_RUN[a.id] })),
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ]));
+  }
+  return hotkeysTaken;
+}
+const hotkeyState = () => ({ keys: Hotkeys.effective(data.settings.hotkeys), taken: hotkeysTaken });
+ipcMain.handle('hotkeys-get', () => hotkeyState());
+ipcMain.handle('hotkeys-set', (_e, { id, accel }) => {
+  const action = Hotkeys.ACTIONS.find(a => a.id === id);
+  if (!action) return { error: 'Unknown action.' };
+  let next = '';
+  if (accel) {
+    try { next = Hotkeys.normalize(accel); } catch (e) { return { error: e.message }; }
+    const keys = Hotkeys.effective(data.settings.hotkeys);
+    const clash = Hotkeys.ACTIONS.find(a => a.id !== id && keys[a.id] === next);
+    if (clash) return { error: `${Hotkeys.display(next)} is already used for “${clash.label}”.` };
+  }
+  const before = data.settings.hotkeys[id];
+  data.settings.hotkeys = { ...data.settings.hotkeys, [id]: next };
+  hotkeysPaused = false;
+  if (registerHotkeys().includes(id)) { // another program owns it: keep the old one
+    data.settings.hotkeys = { ...data.settings.hotkeys };
+    if (before === undefined) delete data.settings.hotkeys[id]; else data.settings.hotkeys[id] = before;
+    registerHotkeys();
+    return { ...hotkeyState(), error: `${Hotkeys.display(next)} is used by another program. Try a different combination.` };
+  }
+  save();
+  return hotkeyState();
+});
+// Browser extension shortcuts live in the browser; Brave and Edge also accept this chrome:// address.
+ipcMain.handle('hotkeys-ext-page', () => { const address = 'chrome://extensions/shortcuts'; lastKey = 't:' + address; clipboard.writeText(address); return { address }; });
+ipcMain.handle('hotkeys-reset', () => { data.settings.hotkeys = {}; hotkeysPaused = false; registerHotkeys(); save(); return hotkeyState(); });
+// While the user records a new shortcut, the current ones must not fire. Resumes by itself as a safety net.
+ipcMain.handle('hotkeys-pause', (_e, { on }) => {
+  clearTimeout(pauseTimer);
+  hotkeysPaused = !!on;
+  registerHotkeys();
+  if (on) pauseTimer = setTimeout(() => { hotkeysPaused = false; registerHotkeys(); }, 20000);
+  return hotkeyState();
 });
 
 // Hardening: our pages are local files; they never navigate, open windows, or get device permissions.
