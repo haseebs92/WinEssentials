@@ -20,7 +20,7 @@ Installed copies check GitHub Releases on launch and every 4 hours. They downloa
 ### One-time setup
 
 1. Create a **public** GitHub repo named `WinEssentials` (already created with GitHub Desktop). The app downloads updates from it without logging in, so it must be public.
-2. In `package.json`, set `build.publish.owner` to your GitHub username (and `repo` if you used a different name).
+2. `package.json` already points at `haseebs92/WinEssentials` (`build.publish`).
 3. Create a token at GitHub â†’ Settings â†’ Developer settings â†’ Fine-grained tokens. Give it access to that repo with **Contents: Read and write**.
 
 ### Every release
