@@ -25,7 +25,7 @@
 
 ## Password manager
 
-Open it from the tray (**Password vault**) or press **Ctrl + Shift + Space** for quick access from anywhere.
+Press **Alt + V** to open it (or use the tray menu), or **Ctrl + Shift + Space** for quick access from anywhere.
 
 - **Encrypted vault:** your master password is turned into a key with scrypt, and everything is encrypted with AES-256-GCM. The vault never leaves your PC.
 - **Logins, secure notes, cards and identities,** with folders, tags, favorites, custom fields, password history and a trash you can restore from.
@@ -54,6 +54,7 @@ Then use the padlock icon, or press **Ctrl + Shift + L** on a login page.
 | **Alt + S** | Take a screenshot of an area |
 | **Alt + Space** | Search apps and files |
 | **Ctrl + Shift + Space** | Password quick access |
+| **Alt + V** | Open the password vault |
 | **Esc** | Close the panel |
 
 ## Install

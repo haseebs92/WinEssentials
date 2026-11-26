@@ -680,13 +680,13 @@ app.whenReady().then(() => {
     ['Alt+S', 'Screenshot', capture],
     ['Alt+Space', 'Search', () => toggle('search')],
     ['Control+Shift+Space', 'Password quick access', toggleLauncher],
+    ['Alt+V', 'Password vault', () => { hidePanel(); launcher?.hide(); openVaultWindow(); }],
   ];
   tray = new Tray(trayIcon());
   tray.setToolTip('Clipboard Panel');
   const taken = keys.filter(([key, , fn]) => !globalShortcut.register(key, fn)).map(k => k[0]);
   tray.setContextMenu(Menu.buildFromTemplate([
     ...keys.map(([key, label, fn]) => ({ label: `${label}  (${key.replace('Control', 'Ctrl')}${taken.includes(key) ? ' - taken by another app' : ''})`, click: fn })),
-    { label: 'Password vault', click: openVaultWindow },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
   ]));

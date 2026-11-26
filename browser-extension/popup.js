@@ -7,7 +7,12 @@ const hue = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 
 async function show() {
   const r = await ask({ type: 'list' });
   try { document.getElementById('site').textContent = new URL(r.url).hostname.replace(/^www\./, ''); } catch {}
-  if (r.error === 'not-installed') { main.innerHTML = `<p class="muted err">${esc(r.message)}</p>`; return; }
+  if (r.error === 'not-installed') {
+    main.innerHTML = `<p class="muted err">${esc(r.message)}</p>${r.detail ? `<p class="muted" style="font-size:11.5px">Browser said: ${esc(r.detail)}</p>` : ''}
+      <button class="btn" id="retry">Try again</button>`;
+    document.getElementById('retry').onclick = show;
+    return;
+  }
   if (r.error === 'not-paired') {
     main.innerHTML = `<p class="muted">Connect this browser to Clipboard Panel. You'll be asked to approve it in the app.</p><button class="btn" id="pair">Connect</button>`;
     document.getElementById('pair').onclick = pair;

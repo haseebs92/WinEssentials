@@ -682,7 +682,7 @@ function changeMasterBox() {
 const SHORTCUTS = [
   ['Ctrl F  or  /', 'Search'], ['↑ ↓', 'Move through items'], ['Enter', 'Copy password / card number'],
   ['Ctrl Shift C', 'Copy username'], ['Ctrl O', 'Open website'], ['Ctrl N', 'New item'], ['Ctrl E', 'Edit'], ['Ctrl S', 'Save'],
-  ['Ctrl Shift Space', 'Quick access from anywhere'], ['Ctrl D', 'Favorite'], ['Del', 'Move to trash'], ['Ctrl G', 'Password generator'], ['Ctrl L', 'Lock'], ['Esc', 'Cancel / close / clear search'], ['?', 'This list'],
+  ['Alt V', 'Open this window from anywhere'], ['Ctrl Shift Space', 'Quick access from anywhere'], ['Ctrl D', 'Favorite'], ['Del', 'Move to trash'], ['Ctrl G', 'Password generator'], ['Ctrl L', 'Lock'], ['Esc', 'Cancel / close / clear search'], ['?', 'This list'],
 ];
 $('#tbHelp').onclick = () => modal(`<h3>Keyboard shortcuts</h3><div class="keys">${SHORTCUTS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}</div>
   <div class="foot"><button class="btn primary" data-x>Close</button></div>`, { onMount: (m, close) => { m.querySelector('[data-x]').onclick = () => close(); } });

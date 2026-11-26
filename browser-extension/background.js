@@ -26,7 +26,10 @@ async function app(msg) {
   try {
     return await chrome.runtime.sendNativeMessage(HOST, { ...msg, token: await token(), browser: browserName() });
   } catch (e) {
-    return { error: 'not-installed', message: 'Clipboard Panel isn’t running, or browser integration is off (Clipboard Panel → Passwords → Settings).' };
+    // Keep the browser's own reason: "host not found" (integration off / not registered) reads very
+    // differently from "host has exited" (helper failed to start) when someone is troubleshooting.
+    return { error: 'not-installed', detail: String(e && e.message || e),
+      message: 'Can’t reach Clipboard Panel. Make sure it’s running and browser integration is on (Password vault → Settings → Browser extension).' };
   }
 }
 
