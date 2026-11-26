@@ -15,7 +15,9 @@
     "files": [
       "**/*",
       "!dist/**",
-      "!README.md"
+      "!README.md",
+      "!RELEASING.md",
+      "!screenshots/**"
     ],
     "asarUnpack": [
       "indexer.js"
