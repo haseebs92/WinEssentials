@@ -1,9 +1,10 @@
-const { app, BrowserWindow, clipboard, screen, ipcMain, desktopCapturer, Menu, Tray, nativeImage, nativeTheme, globalShortcut, shell, net } = require('electron');
+const { app, BrowserWindow, clipboard, screen, ipcMain, desktopCapturer, Menu, Tray, nativeImage, nativeTheme, globalShortcut, shell, net, powerMonitor } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const { autoUpdater } = require('electron-updater');
+const { Vault, generate } = require('./vault');
 const { execFile, spawn } = require('child_process');
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -14,7 +15,7 @@ const imgDir = path.join(dir, 'img');
 const dataFile = path.join(dir, 'data.json');
 fs.mkdirSync(imgDir, { recursive: true });
 
-const data = { settings: { max: 30, position: 'right', startup: true, hover: true }, clips: [], shots: [] };
+const data = { settings: { max: 30, position: 'right', startup: true, hover: true, vaultLock: 5 }, clips: [], shots: [] };
 try {
   const saved = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
   Object.assign(data.settings, saved.settings);
@@ -22,6 +23,7 @@ try {
   data.shots = saved.shots || [];
 } catch {}
 
+let secretOnClipboard = null;
 let win, tray, keepOpen = false, sticky = false, capturing = false, menuOpen = false, outsideSince = 0, lastKey = null, hideTimer = null;
 
 function save() {
@@ -73,6 +75,7 @@ function poll() {
   if (fb.length) item = fileItem(fb.toString('utf16le').split('\0')[0]);
   else {
     const t = clipboard.readText();
+    if (t === secretOnClipboard) return; // a vault password: never goes into history
     if (t.trim()) item = textItem(t);
     else {
       const img = clipboard.readImage();
@@ -127,7 +130,7 @@ function hover() {
   if (!win.isVisible() || hideTimer) { if (data.settings.hover && inTrigger(p)) showPanel(); return; }
   const b = win.getBounds();
   const inside = p.x >= b.x - 8 && p.x <= b.x + b.width + 8 && p.y >= b.y - 8 && p.y <= b.y + b.height + 8;
-  if (inside || keepOpen || inTrigger(p)) outsideSince = 0;
+  if (inside || keepOpen || win.isFocused() || inTrigger(p)) outsideSince = 0;
   else if (!outsideSince) outsideSince = Date.now();
   else if (Date.now() - outsideSince > 600) { hidePanel(); outsideSince = 0; }
 }
@@ -468,6 +471,115 @@ function trayIcon() {
 
 ipcMain.handle('state', () => data);
 
+// ---------- password vault (encryption lives in vault.js) ----------
+const vault = new Vault(path.join(dir, 'vault.json'));
+let vaultTimer;
+function lockVault() {
+  clearTimeout(vaultTimer);
+  if (!vault.unlocked) return;
+  vault.lock();
+  win?.webContents.send('vault-locked');
+}
+function touchVault() { // auto-lock after N idle minutes
+  clearTimeout(vaultTimer);
+  if (vault.unlocked) vaultTimer = setTimeout(lockVault, data.settings.vaultLock * 60000);
+}
+const publicItems = () => vault.data.items.map(({ password, ...rest }) => ({ ...rest, hasPassword: !!password }));
+
+// Copies a secret: kept out of our history (lastKey), out of Windows' Win+V history and cloud
+// clipboard (exclusion formats via .NET; Electron can't set them alongside text), and cleared after 30s.
+const SECRET_COPY_PS = String.raw`
+Add-Type -AssemblyName System.Windows.Forms
+$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()))
+$d = New-Object System.Windows.Forms.DataObject
+$d.SetData([System.Windows.Forms.DataFormats]::UnicodeText, $t)
+foreach ($f in 'ExcludeClipboardContentFromMonitorProcessing', 'CanIncludeInClipboardHistory', 'CanUploadToCloudClipboard') {
+  $d.SetData($f, (New-Object IO.MemoryStream (,[byte[]](0, 0, 0, 0))))
+}
+[System.Windows.Forms.Clipboard]::SetDataObject($d, $true)
+`;
+let clearTimer;
+// Checked by poll() itself, not via lastKey: the copy lands asynchronously, so poll may run in between.
+function copySecret(v) {
+  secretOnClipboard = v;
+  const ps = execFile('powershell.exe', ['-NoProfile', '-STA', '-Command', SECRET_COPY_PS], { windowsHide: true },
+    err => { if (err) clipboard.writeText(v); });
+  ps.stdin.end(Buffer.from(v, 'utf8').toString('base64')); // via stdin: never on a command line
+  clearTimeout(clearTimer);
+  clearTimer = setTimeout(() => { if (clipboard.readText() === v) clipboard.clear(); }, 30000);
+}
+
+// Every vault call goes through here: resets the idle timer and turns errors into { error }.
+const vaultCall = (name, fn) => ipcMain.handle(name, async (_e, arg) => {
+  try {
+    const out = await fn(arg || {});
+    touchVault();
+    return out;
+  } catch (e) { return { error: e.message }; }
+});
+const needUnlocked = () => { if (!vault.unlocked) throw new Error('Vault is locked.'); };
+const findEntry = id => { const it = vault.data.items.find(x => x.id === id); if (!it) throw new Error('Item not found.'); return it; };
+
+vaultCall('vault-status', () => ({ status: vault.unlocked ? 'unlocked' : vault.exists() ? 'locked' : 'none', lock: data.settings.vaultLock }));
+vaultCall('vault-create', async ({ password }) => {
+  if ((password || '').length < 8) throw new Error('Use at least 8 characters.');
+  await vault.create(password);
+  return { items: [] };
+});
+vaultCall('vault-unlock', async ({ password }) => { await vault.unlock(password || ''); return { items: publicItems() }; });
+vaultCall('vault-lock', () => { lockVault(); return {}; });
+vaultCall('vault-list', () => { needUnlocked(); return { items: publicItems() }; });
+vaultCall('vault-get', ({ id }) => { needUnlocked(); return { item: { ...findEntry(id) } }; });
+vaultCall('vault-save', ({ item }) => {
+  needUnlocked();
+  const clean = {};
+  for (const k of ['title', 'username', 'password', 'url', 'notes']) clean[k] = String(item[k] || '').slice(0, 10000);
+  clean.favorite = !!item.favorite;
+  if (!clean.title.trim() && !clean.url.trim()) throw new Error('Give it a name or website.');
+  const now = Date.now();
+  const old = item.id && vault.data.items.find(x => x.id === item.id);
+  if (old) Object.assign(old, clean, { updated: now });
+  else vault.data.items.push({ id: crypto.randomUUID(), ...clean, created: now, updated: now });
+  vault.save();
+  return { items: publicItems() };
+});
+vaultCall('vault-delete', ({ id }) => {
+  needUnlocked();
+  vault.data.items = vault.data.items.filter(x => x.id !== id);
+  vault.save();
+  return { items: publicItems() };
+});
+vaultCall('vault-favorite', ({ id }) => {
+  needUnlocked();
+  const it = findEntry(id); it.favorite = !it.favorite;
+  vault.save();
+  return { items: publicItems() };
+});
+vaultCall('vault-copy', ({ id, field }) => {
+  needUnlocked();
+  const v = findEntry(id)[field === 'username' ? 'username' : 'password'];
+  if (!v) throw new Error('Nothing to copy.');
+  copySecret(v);
+  return {};
+});
+vaultCall('vault-open', ({ id }) => {
+  needUnlocked();
+  let u = findEntry(id).url.trim();
+  if (u && !/^[a-z]+:/i.test(u)) u = 'https://' + u;
+  if (!/^https?:\/\//i.test(u)) throw new Error('No website saved for this item.');
+  shell.openExternal(u);
+  return {};
+});
+vaultCall('vault-generate', opts => ({ password: generate(opts) }));
+vaultCall('vault-change', async ({ current, next }) => {
+  needUnlocked();
+  if ((next || '').length < 8) throw new Error('Use at least 8 characters.');
+  await vault.changePassword(current || '', next);
+  return {};
+});
+powerMonitor.on('lock-screen', lockVault);
+powerMonitor.on('suspend', lockVault);
+
 // ---------- auto-update (GitHub Releases, see README) ----------
 // Downloads in the background; installs when the app quits, or right away via "Restart to update".
 let update = { state: app.isPackaged ? 'idle' : 'dev' };
@@ -497,6 +609,8 @@ ipcMain.on('clear', () => {
 ipcMain.on('settings', (_e, patch) => {
   Object.assign(data.settings, patch);
   data.settings.max = Math.max(1, Math.min(500, parseInt(data.settings.max) || 30));
+  data.settings.vaultLock = Math.max(1, Math.min(240, parseInt(data.settings.vaultLock) || 5));
+  touchVault();
   data.clips = trim(data.clips);
   data.shots = trim(data.shots);
   applyStartup();

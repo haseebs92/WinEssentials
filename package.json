@@ -18,6 +18,7 @@
       "!README.md",
       "!RELEASING.md",
       "!release.js",
+      "!*.test.js",
       "!screenshots/**"
     ],
     "asarUnpack": [

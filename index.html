@@ -134,6 +134,46 @@
   #uText { color: #cbd5e1; font-size: 13px; }
   .btn.danger { color: #fca5a5; margin-right: auto; }
 
+  /* ---------- password vault ---------- */
+  .modal { position: absolute; inset: 0; background: rgba(8,12,22,.6); display: grid; place-items: center; z-index: 5; }
+  .modal[hidden] { display: none; }
+  .modal .sheet { max-height: calc(100% - 16px); overflow: auto; gap: 10px; }
+  .modal input:not([type=checkbox]):not([type=range]), .modal textarea, .vform input {
+    width: 100%; height: 38px; padding: 0 12px; border-radius: 9px; background: rgba(255,255,255,.07); color: var(--text);
+    border: 1px solid var(--line); font: inherit; outline: 0; user-select: text; }
+  .modal textarea { height: auto; padding: 8px 12px; resize: vertical; }
+  .modal input:focus, .modal textarea:focus, .vform input:focus { border-color: rgba(96,165,250,.6); }
+  .pwrow { display: flex; gap: 4px; align-items: center; }
+  .pwrow input { flex: 1; font-family: Consolas, "Cascadia Mono", monospace !important; letter-spacing: .03em; }
+  .pwrow .ib { width: 36px; height: 36px; flex: none; }
+  .pwrow svg { width: 18px; height: 18px; }
+  .genrow { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; }
+  .genrow input[type=range] { flex: 1; accent-color: var(--accent); }
+  .genrow label, .chk { display: flex !important; justify-content: flex-start !important; align-items: center; gap: 6px; color: #cbd5e1; }
+  .err { color: #fca5a5; font-size: 12.5px; min-height: 16px; }
+  .vform { display: grid; gap: 10px; padding: 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); flex: none; }
+  .vhead { display: flex; align-items: center; gap: 10px; font-size: 16px; }
+  .vhead svg { width: 22px; height: 22px; color: var(--accent2); }
+  .vform .hint { margin: 0; line-height: 1.45; }
+  .vbar { display: flex; gap: 8px; flex: none; }
+  .vbar .dash { flex: 1; min-height: 46px; }
+  .vbar .ib { height: 46px; width: 46px; border: 1px solid var(--line); }
+  .card.vrow { display: flex; align-items: center; gap: 12px; padding: 9px 8px 9px 12px; min-height: 56px; }
+  .vrow .ico { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; flex: none; color: #fff; font-weight: 600; }
+  .vrow .meta { min-width: 0; flex: 1; }
+  .vrow .star svg { width: 13px; height: 13px; fill: #fbbf24; stroke: #fbbf24; vertical-align: -1px; }
+  .vact { display: flex; gap: 2px; opacity: .6; transition: .15s; }
+  .vrow:hover .vact { opacity: 1; }
+  .vact .ib { width: 32px; height: 32px; }
+  .vact svg { width: 17px; height: 17px; }
+  .vlink { color: var(--muted); font-size: 12.5px; text-decoration: underline; align-self: center; padding: 6px; flex: none; }
+  .vlink:hover { color: var(--text); }
+  #q:disabled { opacity: .5; }
+  body.top .card.vrow { width: 230px; height: 128px; flex-direction: column; align-items: flex-start; justify-content: center; }
+  body.top .vform { width: 440px; padding: 10px 14px; gap: 6px; overflow: auto; }
+  body.top .vbar { flex-direction: column; }
+  body.top .vbar .dash { width: 150px; }
+
   #toast { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); background: #2563eb; color: #fff; padding: 8px 16px; border-radius: 9px; opacity: 0; transition: .2s; pointer-events: none; z-index: 6; }
   #toast.show { opacity: 1; }
 </style>
@@ -144,6 +184,7 @@
     <button class="nav" data-view="clip" title="Clipboard (Alt+C)"></button>
     <button class="nav" data-view="shot" title="Screenshots (Alt+S to capture)"></button>
     <button class="nav" data-view="search" title="Search apps & files (Alt+Space)"></button>
+    <button class="nav" data-view="vault" title="Passwords"></button>
     <div class="grow"></div>
     <button class="ib" id="collapse" title="Hide"></button>
   </aside>
@@ -166,12 +207,42 @@
       </label>
       <label>Show when mouse touches the screen edge <input type="checkbox" id="sHover"></label>
       <label>Launch at Windows startup <input type="checkbox" id="sStart"></label>
+      <label>Lock passwords after idle (minutes) <input type="number" id="sLock" min="1" max="240"></label>
       <div class="hint">Pinned items don't count toward the limit. Hotkeys: Alt+C clipboard · Alt+S screenshot · Alt+Space search</div>
       <div class="upd"><span id="uText">Version</span><button class="btn" id="uBtn">Check for updates</button></div>
       <div class="row">
         <button class="btn danger" id="sClear">Clear history</button>
         <button class="btn primary" id="sDone">Done</button>
       </div>
+    </div>
+  </div>
+  <div id="vedit" class="modal" hidden>
+    <div class="sheet">
+      <h2 id="veTitle">New login</h2>
+      <input id="veName" placeholder="Name (e.g. Google)" spellcheck="false" autocomplete="off">
+      <input id="veUser" placeholder="Username or email" spellcheck="false" autocomplete="off">
+      <div class="pwrow">
+        <input id="vePass" type="password" placeholder="Password" spellcheck="false" autocomplete="new-password">
+        <button class="ib" id="veEye" title="Show / hide"></button>
+        <button class="ib" id="veGen" title="Generate a new password"></button>
+      </div>
+      <div class="genrow"><span>Length <b id="veLenV">20</b></span><input type="range" id="veLen" min="8" max="64" value="20">
+        <label><input type="checkbox" id="veSym" checked> Symbols</label></div>
+      <input id="veUrl" placeholder="Website (e.g. google.com)" spellcheck="false" autocomplete="off">
+      <textarea id="veNotes" placeholder="Notes" rows="3" spellcheck="false"></textarea>
+      <label class="chk"><input type="checkbox" id="veFav"> Favorite (shown first)</label>
+      <div class="err" id="veErr"></div>
+      <div class="row"><button class="btn danger" id="veDel">Delete</button><button class="btn" id="veCancel">Cancel</button><button class="btn primary" id="veSave">Save</button></div>
+    </div>
+  </div>
+  <div id="vchange" class="modal" hidden>
+    <div class="sheet">
+      <h2>Change master password</h2>
+      <input id="vcCur" type="password" placeholder="Current master password" autocomplete="current-password">
+      <input id="vcNew" type="password" placeholder="New master password (8+ characters)" autocomplete="new-password">
+      <input id="vcNew2" type="password" placeholder="Confirm new master password" autocomplete="new-password">
+      <div class="err" id="vcErr"></div>
+      <div class="row"><button class="btn" id="vcCancel">Cancel</button><button class="btn primary" id="vcSave">Change</button></div>
     </div>
   </div>
   <div id="toast">Copied</div>
@@ -193,6 +264,12 @@ const P = {
   more: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   collapse: '<path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/>',
+  vault: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r="1.2"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  regen: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>',
 };
 const ico = n => `<svg viewBox="0 0 24 24">${P[n]}</svg>`;
 const $ = id => document.getElementById(id);
@@ -211,6 +288,7 @@ function setView(v) {
   if (v !== view) { view = v; $('q').value = ''; }
   render();
   if (view === 'search') { runSearch(); $('q').focus(); }
+  if (view === 'vault') vaultRefresh();
 }
 $('collapse').innerHTML = ico('collapse');
 $('keep').innerHTML = ico('pin'); $('gear').innerHTML = ico('gear'); $('close').innerHTML = ico('x'); $('sIco').innerHTML = ico('search');
@@ -218,16 +296,17 @@ $('chips').innerHTML = FILTERS.map(([k, l]) => `<button class="chip" data-f="${k
 $('chips').onclick = e => { const c = e.target.closest('.chip'); if (c) { filter = c.dataset.f; render(); } };
 $('collapse').onclick = $('close').onclick = () => api.send('hide');
 $('keep').onclick = () => { keep = !keep; $('keep').classList.toggle('on', keep); api.send('keepOpen', keep); };
-$('q').oninput = () => view === 'search' ? runSearch() : render();
+$('q').oninput = () => view === 'search' ? runSearch() : view === 'vault' ? drawVault() : render();
 addEventListener('focus', () => { if (view === 'search') $('q').focus(); });
 
 $('gear').onclick = () => {
-  $('sMax').value = D.settings.max; $('sPos').value = D.settings.position; $('sStart').checked = D.settings.startup; $('sHover').checked = D.settings.hover;
+  $('sMax').value = D.settings.max; $('sPos').value = D.settings.position; $('sStart').checked = D.settings.startup; $('sHover').checked = D.settings.hover; $('sLock').value = D.settings.vaultLock;
   $('settings').hidden = false;
 };
 $('sMax').onchange = () => api.send('settings', { max: $('sMax').value });
 $('sPos').onchange = () => api.send('settings', { position: $('sPos').value });
 $('sHover').onchange = () => api.send('settings', { hover: $('sHover').checked });
+$('sLock').onchange = () => api.send('settings', { vaultLock: $('sLock').value });
 $('sStart').onchange = () => api.send('settings', { startup: $('sStart').checked });
 $('sClear').onclick = () => { if (confirm('Clear all unpinned clipboard history?')) api.send('clear'); };
 // ---------- updates ----------
@@ -248,7 +327,12 @@ $('sDone').onclick = () => { $('settings').hidden = true; };
 
 addEventListener('keydown', e => {
   if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('q').focus(); $('q').select(); }
-  if (e.key === 'Escape') $('settings').hidden ? api.send('hide') : ($('settings').hidden = true);
+  if (e.key === 'Escape') {
+    if (!$('vedit').hidden) closeEditor();
+    else if (!$('vchange').hidden) closeChange();
+    else if (!$('settings').hidden) $('settings').hidden = true;
+    else api.send('hide');
+  }
   if (view === 'search' && found.length) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -298,6 +382,7 @@ addEventListener('dragover', e => { e.preventDefault(); $('panel').classList.add
 addEventListener('dragleave', e => { if (!e.relatedTarget) $('panel').classList.remove('drop'); });
 addEventListener('drop', e => {
   e.preventDefault();
+  if (view === 'vault') return $('panel').classList.remove('drop');
   $('panel').classList.remove('drop');
   const dt = e.dataTransfer;
   const files = [...dt.files].map(f => api.pathOf(f)).filter(Boolean);
@@ -309,9 +394,9 @@ addEventListener('drop', e => {
   toast('Added');
 });
 
-function toast(msg) {
+function toast(msg, ms = 900) {
   $('toast').textContent = msg; $('toast').classList.add('show');
-  clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').classList.remove('show'), 900);
+  clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').classList.remove('show'), ms);
 }
 
 function card(it, list) {
@@ -332,6 +417,12 @@ function render() {
   document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.f === filter));
   const shots = view === 'shot', search = view === 'search';
   $('chips').style.display = view === 'clip' ? '' : 'none';
+  $('q').disabled = view === 'vault' && VS.status !== 'unlocked';
+  if (view === 'vault') {
+    $('title').innerHTML = ico('vault') + 'Passwords';
+    $('q').placeholder = 'Search passwords...';
+    return drawVault();
+  }
   $('title').innerHTML = ico(search ? 'search' : shots ? 'shot' : 'clip') + (search ? 'Search' : shots ? 'Screenshots' : 'Clipboard');
   $('q').placeholder = search ? 'Search apps & files...' : shots ? 'Search screenshots...' : 'Search clipboard...';
   if (search) return drawSearch();
@@ -351,6 +442,7 @@ function render() {
 }
 
 $('list').onclick = e => {
+  if (view === 'vault') return vaultClick(e);
   const r = e.target.closest('.res');
   if (r) return api.send('open', found[r.dataset.i]);
   if (e.target.closest('#newShot')) return api.send('capture');
@@ -362,11 +454,146 @@ $('list').onclick = e => {
   api.send('copy', ref); toast('Copied');
 };
 $('list').oncontextmenu = e => {
+  if (view === 'vault') return;
   const r = e.target.closest('.res');
   if (r) return found[r.dataset.i].path && api.send('reveal', found[r.dataset.i].path);
   const c = e.target.closest('.card'); if (c) api.send('menu', { id: c.dataset.id, list: c.dataset.list }); };
 // mouse wheel scrolls the horizontal strip in top mode
 $('list').onwheel = e => { if (document.body.className === 'top' && !e.shiftKey) { $('list').scrollLeft += e.deltaY; e.preventDefault(); } };
+
+// ---------- password vault ----------
+// The renderer never sees the key, and only sees a password while its editor is open.
+let VS = { status: null, items: [] }, vEditId = null;
+const hue = n => [...n].reduce((h, c) => h * 31 + c.charCodeAt(0) >>> 0, 7) % 360;
+async function vCall(ch, arg) {
+  const r = await api.invoke(ch, arg);
+  if (r && r.error) {
+    if (/locked/i.test(r.error)) { VS = { status: 'locked', items: [] }; drawVault(); }
+    throw new Error(r.error);
+  }
+  return r;
+}
+async function vaultRefresh() {
+  const s = await api.invoke('vault-status');
+  VS = { status: s.status, items: s.status === 'unlocked' ? (await vCall('vault-list')).items : [] };
+  render();
+}
+function drawVault() {
+  if (view !== 'vault') return;
+  const L = $('list'), s = VS.status;
+  $('q').disabled = s !== 'unlocked';
+  if (!s) { L.innerHTML = '<div class="status">Loading…</div>'; return; }
+  if (s === 'none') {
+    L.innerHTML = `<form class="vform" id="vSetup"><div class="vhead">${ico('lock')}<b>Create your password vault</b></div>
+      <p class="hint">Choose a master password. It encrypts everything with AES-256 and is the only way in. It can't be reset or recovered, so don't lose it.</p>
+      <input type="password" id="vp1" placeholder="Master password (8+ characters)" autocomplete="new-password">
+      <input type="password" id="vp2" placeholder="Confirm master password" autocomplete="new-password">
+      <div class="err" id="vErr"></div><button class="btn primary" type="submit">Create vault</button></form>`;
+  } else if (s === 'locked') {
+    L.innerHTML = `<form class="vform" id="vUnlock"><div class="vhead">${ico('lock')}<b>Passwords are locked</b></div>
+      <input type="password" id="vp1" placeholder="Master password" autocomplete="current-password">
+      <div class="err" id="vErr"></div><button class="btn primary" type="submit">Unlock</button></form>`;
+  } else {
+    const q = $('q').value.trim().toLowerCase();
+    const name = it => it.title || it.url || '?';
+    const items = VS.items.filter(it => !q || [it.title, it.username, it.url].some(v => (v || '').toLowerCase().includes(q)))
+      .sort((a, b) => (!!b.favorite - !!a.favorite) || name(a).localeCompare(name(b)));
+    L.innerHTML = `<div class="vbar"><button class="dash" id="vNew">${ico('plus')}New login</button>
+        <button class="ib" id="vLock" title="Lock now">${ico('lock')}</button></div>`
+      + items.map(it => `<div class="card vrow" data-id="${it.id}" title="Click to view or edit">
+          <span class="ico" style="background:hsl(${hue(name(it))} 55% 42%)">${esc((name(it).match(/[a-z0-9]/i) || ['?'])[0].toUpperCase())}</span>
+          <div class="meta"><div class="ell">${esc(name(it))}${it.favorite ? ` <span class="star">${ico('star')}</span>` : ''}</div>
+            <div class="sub ell">${esc(it.username || '—')}</div></div>
+          <div class="vact">
+            ${it.username ? `<button class="ib" data-copy="username" title="Copy username">${ico('user')}</button>` : ''}
+            ${it.hasPassword ? `<button class="ib" data-copy="password" title="Copy password">${ico('vault')}</button>` : ''}
+            ${it.url ? `<button class="ib" data-open title="Open website">${ico('link')}</button>` : ''}
+          </div></div>`).join('')
+      + (items.length ? '' : `<div class="empty">${q ? 'No matches.' : 'No passwords yet. Add your first login.'}</div>`)
+      + '<button class="vlink" id="vChange">Change master password</button>';
+  }
+  if (s !== 'unlocked') setTimeout(() => $('vp1')?.focus(), 30);
+}
+$('list').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button[type=submit]'), label = btn.textContent;
+  $('vErr').textContent = '';
+  btn.disabled = true; btn.textContent = f.id === 'vSetup' ? 'Creating…' : 'Unlocking…';
+  try {
+    if (f.id === 'vSetup' && $('vp1').value !== $('vp2').value) throw new Error("The passwords don't match.");
+    VS = { status: 'unlocked', items: (await vCall(f.id === 'vSetup' ? 'vault-create' : 'vault-unlock', { password: $('vp1').value })).items };
+    drawVault();
+  } catch (x) { $('vErr').textContent = x.message; btn.disabled = false; btn.textContent = label; $('vp1').select(); }
+});
+async function vaultClick(e) {
+  const t = e.target;
+  try {
+    if (t.closest('#vNew')) return await openEditor();
+    if (t.closest('#vLock')) return await vCall('vault-lock');
+    if (t.closest('#vChange')) return openChange();
+    const row = t.closest('.vrow');
+    if (!row) return;
+    const id = row.dataset.id, c = t.closest('[data-copy]');
+    if (c) {
+      await vCall('vault-copy', { id, field: c.dataset.copy });
+      return toast(c.dataset.copy === 'password' ? 'Password copied · clears in 30s' : 'Username copied', 1600);
+    }
+    if (t.closest('[data-open]')) return await vCall('vault-open', { id });
+    await openEditor(id);
+  } catch (x) { toast(x.message, 2500); }
+}
+async function genPass() {
+  $('vePass').value = (await vCall('vault-generate', { length: +$('veLen').value, symbols: $('veSym').checked })).password;
+}
+async function openEditor(id) {
+  vEditId = id || null;
+  const it = id ? (await vCall('vault-get', { id })).item : { title: '', username: '', password: '', url: '', notes: '', favorite: false };
+  $('veTitle').textContent = id ? 'Edit login' : 'New login';
+  $('veName').value = it.title; $('veUser').value = it.username; $('vePass').value = it.password;
+  $('veUrl').value = it.url; $('veNotes').value = it.notes; $('veFav').checked = it.favorite;
+  $('vePass').type = 'password'; $('veErr').textContent = '';
+  $('veDel').style.visibility = id ? '' : 'hidden';
+  if (!id) await genPass();
+  $('vedit').hidden = false;
+  $('veName').focus();
+}
+function closeEditor() {
+  $('vedit').hidden = true; vEditId = null;
+  for (const f of ['veName', 'veUser', 'vePass', 'veUrl', 'veNotes']) $(f).value = '';
+}
+$('veEye').innerHTML = ico('eye'); $('veGen').innerHTML = ico('regen');
+$('veEye').onclick = () => { $('vePass').type = $('vePass').type === 'password' ? 'text' : 'password'; };
+$('veGen').onclick = () => genPass().catch(x => { $('veErr').textContent = x.message; });
+$('veLen').oninput = () => { $('veLenV').textContent = $('veLen').value; };
+$('veLen').onchange = $('veSym').onchange = $('veGen').onclick;
+$('veCancel').onclick = closeEditor;
+$('veSave').onclick = async () => {
+  try {
+    VS.items = (await vCall('vault-save', { item: { id: vEditId, title: $('veName').value, username: $('veUser').value,
+      password: $('vePass').value, url: $('veUrl').value, notes: $('veNotes').value, favorite: $('veFav').checked } })).items;
+    closeEditor(); drawVault(); toast('Saved');
+  } catch (x) { $('veErr').textContent = x.message; }
+};
+$('veDel').onclick = async () => {
+  if (!confirm("Delete this login? This can't be undone.")) return;
+  try { VS.items = (await vCall('vault-delete', { id: vEditId })).items; closeEditor(); drawVault(); toast('Deleted'); }
+  catch (x) { $('veErr').textContent = x.message; }
+};
+function openChange() {
+  for (const f of ['vcCur', 'vcNew', 'vcNew2']) $(f).value = '';
+  $('vcErr').textContent = ''; $('vchange').hidden = false; $('vcCur').focus();
+}
+function closeChange() { $('vchange').hidden = true; for (const f of ['vcCur', 'vcNew', 'vcNew2']) $(f).value = ''; }
+$('vcCancel').onclick = closeChange;
+$('vcSave').onclick = async () => {
+  $('vcSave').disabled = true;
+  try {
+    if ($('vcNew').value !== $('vcNew2').value) throw new Error("The new passwords don't match.");
+    await vCall('vault-change', { current: $('vcCur').value, next: $('vcNew').value });
+    closeChange(); toast('Master password changed', 1800);
+  } catch (x) { $('vcErr').textContent = x.message; } finally { $('vcSave').disabled = false; }
+};
+api.on('vault-locked', () => { VS = { status: 'locked', items: [] }; closeEditor(); closeChange(); drawVault(); });
 
 api.invoke('state').then(d => { D = d; render(); });
 api.on('data', d => { D = d; render(); });
@@ -374,6 +601,7 @@ api.on('shown', ({ view: v, focus }) => {
   if (v && v !== view) { view = v; $('q').value = ''; }
   render();
   if (view === 'search') runSearch();
+  if (view === 'vault') vaultRefresh();
   const p = $('panel');
   p.classList.remove('instant');
   requestAnimationFrame(() => p.classList.remove('out'));
