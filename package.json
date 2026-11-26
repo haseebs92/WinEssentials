@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis --publish never",
-    "release": "electron-builder --win nsis --publish always"
+    "release": "node release.js"
   },
   "build": {
     "appId": "local.clipboardpanel",
@@ -17,6 +17,7 @@
       "!dist/**",
       "!README.md",
       "!RELEASING.md",
+      "!release.js",
       "!screenshots/**"
     ],
     "asarUnpack": [

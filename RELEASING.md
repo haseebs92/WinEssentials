@@ -17,17 +17,13 @@ You need a GitHub token: GitHub → Settings → Developer settings → Fine-gra
 
 ## Every release
 
-1. Bump `"version"` in `package.json` (for example `1.0.0` → `1.0.1`) and commit. Updates only go out when the version goes up.
-2. Tag and push (GitHub needs the tag before it creates the release):
-
-   ```powershell
-   git tag v1.0.1; git push origin main v1.0.1
-   ```
-
-3. Build and publish:
+1. Bump `"version"` in `package.json` (for example `1.0.1` → `1.0.2`) and commit. Updates only go out when the version goes up.
+2. Publish:
 
    ```powershell
    $env:GH_TOKEN = "your-token"; npm run release
    ```
 
-   This builds `Clipboard-Panel-Setup-<version>.exe` and uploads it with `latest.yml` to the GitHub Release.
+   `release.js` pushes your branch and creates the `v<version>` release and tag. Then electron-builder builds `Clipboard-Panel-Setup-<version>.exe` and uploads it with `latest.yml` and the blockmap.
+
+If the build fails with `EBUSY` on files in `dist`, quit the running Clipboard Panel (tray → Quit), delete `dist`, and run it again.
