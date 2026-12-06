@@ -12,7 +12,41 @@ const TRASH_DAYS = 30;
 const REAUTH_MS = 2 * 60 * 1000;   // sensitive actions need the master password again after this
 const MIN_MASTER = 10;
 
-function createVaultService({ ipcMain, shell, file, settings, copySecret, broadcast, dialogs }) {
+// Site icon for a login, straight from the site: its <link rel=icon> (largest first), then /favicon.ico,
+// then DuckDuckGo's icon service. Returned as a data: URL (the vault pages only allow data: images).
+const ICON_TYPES = [[/^\x89PNG/, 'image/png'], [/^\xff\xd8/, 'image/jpeg'], [/^GIF8/, 'image/gif'], [/^\0\0\x01\0/, 'image/x-icon'],
+  [/^RIFF....WEBP/s, 'image/webp'], [/^\s*(<\?xml[^>]*>\s*)?<svg/i, 'image/svg+xml']];
+async function fetchIcon(host) {
+  const get = u => fetch(u, { signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' } })
+    .then(r => { if (!r.ok) throw new Error(r.status); return r; });
+  const links = [];
+  try {
+    const r = await get(`https://${host}/`);
+    const html = (await r.text()).slice(0, 500000);
+    for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
+      const attr = n => (tag.match(new RegExp(`\\b${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')) || []).slice(1).find(x => x != null) || '';
+      const rel = attr('rel').toLowerCase();
+      if (!/\bicon\b|apple-touch-icon/.test(rel) || /mask-icon/.test(rel) || !attr('href')) continue;
+      try { links.push({ url: new URL(attr('href').replace(/&amp;/g, '&'), r.url).href, size: parseInt(attr('sizes')) || (/apple/.test(rel) ? 180 : 16) }); } catch {}
+    }
+  } catch {}
+  // smallest icon that's still sharp at 2x tile size first (keeps the synced vault small), then the biggest of the rest
+  links.sort((a, b) => ((b.size >= 64) - (a.size >= 64)) || (a.size >= 64 ? a.size - b.size : b.size - a.size));
+  const tries = [...links.map(l => l.url), `https://${host}/favicon.ico`, `https://icons.duckduckgo.com/ip3/${host}.ico`];
+  for (const u of tries.slice(0, 6)) {
+    try {
+      if (u.startsWith('data:image/')) return u.length < 150000 ? u : '';
+      if (!/^https:/.test(u)) continue;
+      const buf = Buffer.from(await (await get(u)).arrayBuffer());
+      const type = buf.length > 40 && buf.length < 100000 && (ICON_TYPES.find(([re]) => re.test(buf.toString('latin1', 0, 300))) || [])[1];
+      if (type) return `data:${type};base64,${buf.toString('base64')}`;
+    } catch {}
+  }
+  return '';
+}
+const ICON_RETRY = 7 * 864e5;
+
+function createVaultService({ ipcMain, shell, file, settings, copySecret, broadcast, dialogs, drive }) {
   const vault = new Vault(file);
   let lockTimer, reauthUntil = 0, failures = 0, blockedUntil = 0, lastGenerated = '';
 
@@ -20,6 +54,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
   function lock() {
     clearTimeout(lockTimer);
     reauthUntil = 0;
+    clearTimeout(syncTimer); clearInterval(syncEvery);
     if (!vault.unlocked) return;
     vault.lock();
     broadcast('vault-locked');
@@ -82,6 +117,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     if (strength(password).score < 2) throw new Error('That master password is too easy to guess. Try a longer phrase.');
     await vault.create(password, { schema: 2, items: [], folders: [] });
     reauthUntil = Date.now() + REAUTH_MS;
+    startSync();
     return listing();
   });
 
@@ -97,6 +133,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     failures = 0;
     reauthUntil = Date.now() + REAUTH_MS;
     migrate();
+    startSync();
     return listing();
   });
 
@@ -132,7 +169,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     return { ...listing(), id: next.id };
   });
 
-  const mutate = (id, fn) => { need(); fn(find(id)); vault.save(); return listing(); };
+  const mutate = (id, fn) => { need(); const it = find(id); fn(it); it.updated = Date.now(); vault.save(); return listing(); };
   handle('vault-favorite', ({ id }) => mutate(id, it => { it.favorite = !it.favorite; }));
   handle('vault-trash', ({ id }) => mutate(id, it => { it.deletedAt = Date.now(); }));
   handle('vault-restore', ({ id }) => mutate(id, it => { it.deletedAt = 0; }));
@@ -140,12 +177,14 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     need(); needReauth();
     const it = find(id);
     if (!it.deletedAt) throw new Error('Move it to the trash first.');
+    tombstone([it.id]);
     vault.data.items = items().filter(x => x !== it);
     vault.save();
     return listing();
   });
   handle('vault-empty-trash', () => {
     need(); needReauth();
+    tombstone(items().filter(x => x.deletedAt).map(x => x.id));
     vault.data.items = items().filter(x => !x.deletedAt);
     vault.save();
     return listing();
@@ -212,8 +251,10 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     next = String(next || '');
     if (next.length < MIN_MASTER) throw new Error(`Use at least ${MIN_MASTER} characters.`);
     if (strength(next).score < 2) throw new Error('That master password is too easy to guess. Try a longer phrase.');
+    if (drive.account()) await sync().catch(() => {}); // take in other devices' edits before re-keying
     await vault.changePassword(String(current || ''), next);
     reauthUntil = Date.now() + REAUTH_MS;
+    if (drive.account()) await push().catch(e => { syncError = e.message; });
   });
 
   // ---------- backup, restore, import, export ----------
@@ -259,13 +300,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     const b = new Vault(pendingRestore);
     try { await b.unlock(String(password || '')); } catch (e) { throw new Error(/Wrong/.test(e.message) ? 'Wrong password for that backup.' : e.message); }
     const data = b.data; b.lock(); pendingRestore = null;
-    let added = 0, updated = 0;
-    for (const f of data.folders || []) if (f && f.id && !vault.data.folders.some(x => x.id === f.id)) vault.data.folders.push({ id: String(f.id), name: String(f.name || 'Folder').slice(0, 100) });
-    for (const raw of data.items || []) {
-      const it = normalize(raw);
-      const cur = items().find(x => x.id === it.id);
-      if (!cur) { items().push(it); added++; } else if (it.updated > cur.updated) { Object.assign(cur, it); updated++; }
-    }
+    const { added, updated } = mergeIn(data);
     vault.save();
     return { ...listing(), added, updated };
   });
@@ -304,6 +339,128 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     fs.writeFileSync(to, '\uFEFF' + exportCsv(items(), vault.data.folders), 'utf8');
     return { path: to, count: items().filter(x => !x.deletedAt).length };
   });
+
+  // ---------- merge (backups and Google Drive sync) ----------
+  // Items are matched by id; the more recently edited copy wins. Purged ids are remembered (tombstones) so a
+  // permanent delete on one device isn't undone by another device's copy. Folder renames/deletes stay local.
+  function tombstone(ids) { vault.data.purged = [...new Set([...(vault.data.purged || []), ...ids])].slice(-5000); }
+  function mergeIn(data) {
+    let added = 0, updated = 0;
+    tombstone(data.purged || []);
+    const gone = new Set(vault.data.purged);
+    vault.data.items = items().filter(x => !gone.has(x.id));
+    for (const f of data.folders || []) if (f && f.id && !vault.data.folders.some(x => x.id === f.id)) vault.data.folders.push({ id: String(f.id), name: String(f.name || 'Folder').slice(0, 100) });
+    for (const raw of data.items || []) {
+      if (!raw || gone.has(raw.id)) continue;
+      const it = normalize(raw);
+      const cur = items().find(x => x.id === it.id);
+      if (!cur) { items().push(it); added++; } else if (it.updated > cur.updated) { Object.assign(cur, it); updated++; }
+      else if (it.lastUsed > cur.lastUsed) cur.lastUsed = it.lastUsed;
+    }
+    const icons = vault.data.icons || (vault.data.icons = {});
+    for (const [h, v] of Object.entries(data.icons || {})) if (v && (!icons[h] || (!icons[h].src && v.src))) icons[h] = v;
+    return { added, updated };
+  }
+  // Same content regardless of order (two devices can hold the same items in a different order).
+  const byId = a => [...a].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  const digest = d => JSON.stringify([byId((d.items || []).map(normalize)), byId(d.folders || []), [...(d.purged || [])].sort(),
+    Object.entries(d.icons || {}).filter(([, v]) => v && v.src).map(([h]) => h).sort()]);
+
+  // ---------- Google Drive sync ----------
+  // The encrypted vault file is the unit of sync: pull Drive's copy, merge it in, push the result back.
+  // Runs on unlock, a few seconds after every change, and every 5 minutes while unlocked.
+  let syncTimer, syncEvery, syncing = null, quiet = false, lastSync = 0, syncError = '', needPassword = false;
+  const syncState = () => ({ configured: drive.configured(), account: drive.account(), lastSync, error: syncError, needPassword });
+  vault.onSave = () => { if (!quiet && drive.account()) { clearTimeout(syncTimer); syncTimer = setTimeout(background, 4000); } };
+  function startSync() {
+    clearInterval(syncEvery);
+    if (!drive.account()) return;
+    syncEvery = setInterval(background, 5 * 60000);
+    background();
+  }
+  function background() {
+    if (!vault.unlocked || !drive.account()) return;
+    sync().catch(() => {}).finally(() => broadcast('vault-sync', syncState()));
+  }
+  const quietly = fn => { quiet = true; try { return fn(); } finally { quiet = false; } };
+  async function push() { await drive.upload(fs.readFileSync(file, 'utf8')); lastSync = Date.now(); syncError = ''; }
+  function sync(password) {
+    if (syncing) return syncing;
+    syncing = (async () => {
+      need();
+      try {
+        const text = await drive.download();
+        need(); // could have locked while downloading
+        let changed = !text;
+        if (text) {
+          let f; try { f = JSON.parse(text); } catch { throw new Error('The vault copy on Google Drive is damaged.'); }
+          const o = await vault.open(f, password);               // throws needPassword if Drive's copy has another master password
+          const adopted = o.key !== vault.key;
+          if (adopted) { vault.adopt(o); changed = true; } // it was changed on another device: use the new one here too
+          const before = digest(vault.data);
+          mergeIn(o.data);
+          const after = digest(vault.data);
+          if (after !== before || adopted) quietly(() => vault.save());
+          if (after !== before) broadcast('vault-changed');
+          changed = changed || after !== digest(o.data);
+        }
+        if (changed) await push();
+        lastSync = Date.now(); syncError = ''; needPassword = false;
+      } catch (e) {
+        needPassword = !!e.needPassword;
+        syncError = needPassword ? 'The vault on Google Drive has a different master password (it was probably changed on another device).' : e.message;
+        throw e;
+      }
+    })().finally(() => { syncing = null; });
+    return syncing;
+  }
+
+  handle('vault-sync-state', () => syncState(), { passive: true });
+  handle('vault-sync', async ({ password }) => { await sync(password == null ? undefined : String(password)); return { ...listing(), sync: syncState() }; });
+  handle('vault-drive-connect', async () => {
+    need();
+    await drive.connect();
+    startSync();
+    try { await sync(); } catch (e) { if (!e.needPassword) throw e; }
+    return { ...listing(), sync: syncState() };
+  });
+  handle('vault-drive-disconnect', async () => {
+    clearInterval(syncEvery); clearTimeout(syncTimer);
+    await drive.disconnect();
+    lastSync = 0; syncError = ''; needPassword = false;
+    return { sync: syncState() };
+  });
+  // New device: sign in, put the Drive copy in place as the vault, then unlock it with its master password.
+  handle('vault-drive-restore', async () => {
+    if (vault.exists()) throw new Error('A vault already exists here. Unlock it, then connect Google Drive in Settings to sync.');
+    if (!drive.account()) await drive.connect();
+    const text = await drive.download();
+    if (!text) throw new Error(`There's no vault on Google Drive for ${drive.account()} yet. Connect it from the device that has your passwords first.`);
+    fs.writeFileSync(file, text);
+    if (!looksLikeVault(file)) { fs.rmSync(file, { force: true }); throw new Error('The vault copy on Google Drive is damaged.'); }
+    return { restored: true, account: drive.account() };
+  });
+
+  // ---------- site icons (cached inside the encrypted vault, so the site list never sits on disk in the clear) ----------
+  // ponytail: icons are stored as fetched (~2-40KB each, multi-size .ico files are the big ones); downscale with
+  // nativeImage in main.js if vaults with hundreds of logins get slow to save or sync.
+  const iconJobs = new Map();
+  let iconSave;
+  handle('vault-icon', async ({ url }) => {
+    need();
+    const host = hostOf(String(url || ''));
+    if (!host || !host.includes('.') || /^[\d.]+$|^\[|localhost$|\.local$/i.test(host)) return { src: '' };
+    const icons = vault.data.icons || (vault.data.icons = {});
+    const hit = icons[host];
+    if (hit && (hit.src || Date.now() - hit.at < ICON_RETRY)) return { src: hit.src };
+    if (!iconJobs.has(host)) iconJobs.set(host, fetchIcon(host).finally(() => iconJobs.delete(host)));
+    const src = await iconJobs.get(host);
+    if (!vault.unlocked) return { src };
+    (vault.data.icons || (vault.data.icons = {}))[host] = { src, at: Date.now() };
+    clearTimeout(iconSave);
+    iconSave = setTimeout(() => { if (vault.unlocked) vault.save(); }, 3000); // one write for a burst of icons
+    return { src };
+  }, { passive: true });
 
   // ---------- browser autofill (called by autofill-server.js, never by pages) ----------
   // A login matches a page when both share the same site (registrable domain), e.g. github.com matches

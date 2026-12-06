@@ -34,9 +34,26 @@ const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n
 const applyIcons = (root = document) => root.querySelectorAll('[data-icon]').forEach(el => { if (!el.querySelector('svg.i')) el.insertAdjacentHTML('afterbegin', ic(el.dataset.icon)); });
 const hue = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
 const TYPE_COLOR = { note: '#d4880f', card: '#7b5cf0', identity: '#13a3a3' };
+// Site icons for logins: fetched and cached by the main process (vault-icon), remembered here per website
+// so re-renders don't flicker. Until one arrives (or if a site has none) the coloured letter tile shows.
+const SITE_ICONS = new Map();
+function siteIcon(url) {
+  if (!SITE_ICONS.has(url)) {
+    SITE_ICONS.set(url, null);
+    api.invoke('vault-icon', { url }).then(r => {
+      const src = (r && r.src) || '';
+      SITE_ICONS.set(url, src);
+      if (src) document.querySelectorAll('.tile[data-site]').forEach(el => { if (el.dataset.site === url) paintIcon(el, src); });
+    }, () => SITE_ICONS.delete(url));
+  }
+  return SITE_ICONS.get(url) || '';
+}
+const paintIcon = (el, src) => { el.classList.add('site'); el.style.background = ''; el.innerHTML = `<img src="${esc(src)}" alt="">`; };
 const tile = (it, lg) => {
   const cls = 'tile' + (lg ? ' lg' : '');
   if (it.type !== 'login') return `<span class="${cls}" style="background:${TYPE_COLOR[it.type]}">${ic(window.VaultSchema.TYPES[it.type].icon)}</span>`;
+  const src = it.url ? siteIcon(it.url) : '';
+  if (src) return `<span class="${cls} site"><img src="${esc(src)}" alt=""></span>`;
   const n = it.title || '?';
-  return `<span class="${cls}" style="background:hsl(${hue(n)} 52% 44%)">${esc((n.match(/[a-z0-9]/i) || ['?'])[0].toUpperCase())}</span>`;
+  return `<span class="${cls}" ${it.url ? `data-site="${esc(it.url)}"` : ''} style="background:hsl(${hue(n)} 52% 44%)">${esc((n.match(/[a-z0-9]/i) || ['?'])[0].toUpperCase())}</span>`;
 };

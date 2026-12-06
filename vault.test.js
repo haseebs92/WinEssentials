@@ -19,11 +19,16 @@ function writeV1(file, pw, data) {
   fs.writeFileSync(file, JSON.stringify({ v: 1, kdf: { ...kdf, salt: salt.toString('base64') }, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: enc.toString('base64') }));
 }
 
-function service(file, dialogs = {}) {
+// In-memory stand-in for gdrive.js; pass the same cloud object to two services to act as two PCs.
+function fakeDrive(cloud = { text: null }, email = '') {
+  return { cloud, configured: () => true, account: () => email, connect: async () => { email = 'me@gmail.com'; },
+    disconnect: async () => { email = ''; }, download: async () => cloud.text, upload: async t => { cloud.text = t; cloud.uploads = (cloud.uploads || 0) + 1; } };
+}
+function service(file, dialogs = {}, drive = fakeDrive()) {
   const handlers = {}, copied = [], events = [];
   const settings = { vaultLock: 5, clipClear: 30 };
   const svc = createVaultService({ ipcMain: { handle: (n, fn) => { handlers[n] = fn; } }, shell: { openExternal: u => copied.push('open:' + u) },
-    file, settings: () => settings, copySecret: v => copied.push(v), broadcast: ch => events.push(ch), dialogs });
+    file, settings: () => settings, copySecret: v => copied.push(v), broadcast: ch => events.push(ch), dialogs, drive });
   const call = (n, arg) => handlers[n](null, arg);
   return { svc, call, copied, events };
 }
@@ -306,6 +311,50 @@ function service(file, dialogs = {}) {
     await new Promise(r => setTimeout(r, 100));
     assert.strictEqual((await host({ token: T1, type: 'list', url: 'https://github.com' })).error, 'not-installed', 'app not listening: clear error');
     console.log('ok - native-host.js relays browser-framed messages over the pipe');
+
+    // ---- Google Drive sync between two PCs (fake Drive) ----
+    {
+      const cloud = { text: null };
+      const A = service(path.join(dir, 'syncA.json'), {}, fakeDrive(cloud, 'me@gmail.com'));
+      await A.call('vault-create', { password: MASTER });
+      const ig = (await A.call('vault-save', { item: { type: 'login', title: 'Instagram', username: 'me', password: 'Ig#pass123', url: 'instagram.com' } })).id;
+      await A.call('vault-sync');
+      assert(cloud.text && !cloud.text.includes('Ig#pass123') && !cloud.text.includes('Instagram'), 'only ciphertext goes to Drive');
+
+      // new PC: restore from Drive, unlock with the same master password
+      const fileB = path.join(dir, 'syncB.json');
+      const B = service(fileB, {}, fakeDrive(cloud, ''));
+      assert.strictEqual((await B.call('vault-drive-restore')).restored, true);
+      assert.strictEqual((await B.call('vault-unlock', { password: MASTER })).items[0].title, 'Instagram');
+
+      // edits both ways, including trash and a permanent delete
+      const gm = (await B.call('vault-save', { item: { type: 'login', title: 'Gmail', password: 'Gm#pass123' } })).id;
+      await B.call('vault-sync');
+      await A.call('vault-trash', { id: ig });
+      await A.call('vault-sync');
+      let b = await B.call('vault-sync');
+      assert(b.items.find(x => x.id === gm) && b.items.find(x => x.id === ig).deletedAt, 'B sees its item and the trash from A');
+      assert((await A.call('vault-sync')).items.some(x => x.id === gm), 'A gets the new item from B');
+      await A.call('vault-reauth', { password: MASTER });
+      await A.call('vault-purge', { id: ig });
+      await A.call('vault-sync');
+      b = await B.call('vault-sync');
+      assert(!b.items.some(x => x.id === ig), 'permanent delete propagates (tombstone)');
+      const ups = cloud.uploads;
+      await A.call('vault-sync'); await B.call('vault-sync');
+      assert.strictEqual(cloud.uploads, ups, 'in-sync devices stop uploading');
+
+      // master password changed on A: B is asked for it once, then adopts it
+      await A.call('vault-change', { current: MASTER, next: 'a brand new long passphrase' });
+      const r = await B.call('vault-sync');
+      assert(/different master password/.test(r.error));
+      assert.strictEqual((await B.call('vault-sync-state')).needPassword, true);
+      assert.strictEqual((await B.call('vault-sync', { password: 'wrong one entirely' })).error, 'Wrong master password.');
+      assert(!(await B.call('vault-sync', { password: 'a brand new long passphrase' })).error);
+      await B.call('vault-lock');
+      assert(!(await B.call('vault-unlock', { password: 'a brand new long passphrase' })).error, 'B now uses the new password');
+    }
+    console.log('ok - Google Drive sync: restore on a new PC, two-way edits, trash/purge, password change');
 
     // ---- generator & strength ----
     for (const [opts, len, re] of [[{}, 20, /^[^l1IO0o]+$/], [{ length: 8, symbols: false }, 8, /^[A-Za-z0-9]+$/], [{ length: 64, avoidAmbiguous: false }, 64, /./],

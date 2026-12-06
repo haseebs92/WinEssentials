@@ -39,22 +39,34 @@ class Vault {
   async unlock(pw) {
     let f;
     try { f = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { throw new Error('The vault file is damaged or unreadable.'); }
+    const o = await this.open(f, pw);
+    this.data = o.data; this.key = o.key; this.salt = o.salt; this.kdf = o.kdf;
+    this.fileVersion = f.v;
+  }
+
+  // Decrypt a vault file object (this one, a backup, or the Google Drive copy). With no password it
+  // reuses the unlocked key, which only works when the file shares this vault's salt and KDF settings.
+  async open(f, pw) {
     if (!f || !f.kdf || !(f.v === 1 || f.v === VERSION)) throw new Error('This vault was made by a newer version. Update the app.');
     const salt = Buffer.from(f.kdf.salt, 'base64');
     const kdf = { N: f.kdf.N, r: f.kdf.r, p: f.kdf.p };
     if (!(kdf.N >= 2 ** 14 && kdf.N <= 2 ** 20 && kdf.r >= 8 && kdf.r <= 32 && kdf.p >= 1 && kdf.p <= 4)) {
       throw new Error('The vault file is damaged or has been tampered with.'); // refuse weakened or absurd KDF settings
     }
-    const key = await derive(pw, salt, kdf);
+    let key;
+    if (pw != null) key = await derive(pw, salt, kdf);
+    else if (this.key && this.salt.equals(salt) && this.kdf.N === kdf.N && this.kdf.r === kdf.r && this.kdf.p === kdf.p) key = this.key;
+    else throw Object.assign(new Error('That vault uses a different master password.'), { needPassword: true });
     try {
       const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(f.iv, 'base64'));
       if (f.v >= 2) d.setAAD(aad(header(f.v, kdf, salt)));
       d.setAuthTag(Buffer.from(f.tag, 'base64'));
-      this.data = JSON.parse(Buffer.concat([d.update(Buffer.from(f.data, 'base64')), d.final()]).toString('utf8'));
-    } catch { throw new Error('Wrong master password.'); }
-    this.key = key; this.salt = salt; this.kdf = kdf;
-    this.fileVersion = f.v;
+      return { data: JSON.parse(Buffer.concat([d.update(Buffer.from(f.data, 'base64')), d.final()]).toString('utf8')), key, salt, kdf };
+    } catch { throw Object.assign(new Error('Wrong master password.'), { needPassword: pw == null }); }
   }
+
+  // Switch to another file's key (the master password was changed on another device). Call save() after.
+  adopt({ key, salt, kdf }) { this.key = key; this.salt = salt; this.kdf = kdf; }
 
   // ponytail: JS strings can't be wiped from memory; locking drops every reference so GC can reclaim them.
   lock() { this.key = null; this.data = null; }
@@ -71,6 +83,7 @@ class Vault {
     if (this.exists()) fs.copyFileSync(this.file, this.file + '.bak');
     fs.renameSync(this.file + '.tmp', this.file);
     this.fileVersion = VERSION;
+    if (this.onSave) this.onSave();
   }
 
   async verify(pw) {

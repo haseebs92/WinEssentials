@@ -94,7 +94,7 @@ function showLock(status) {
   $('#lp1').placeholder = setup ? `Master password (${S.min}+ characters)` : 'Master password';
   $('#lp1').autocomplete = setup ? 'new-password' : 'current-password';
   $('#lockBtn').textContent = setup ? 'Create vault' : 'Unlock';
-  $('#lockRestore').hidden = !setup;
+  $('#lockRestore').hidden = $('#lockDrive').hidden = !setup;
   $('#lockFine').textContent = setup ? "There's no reset: if you forget it, nobody (including us) can recover your data." : '';
   $('#lp1').value = $('#lp2').value = ''; $('#lockErr').textContent = '';
   meter($('#lpStrength'), '');
@@ -110,6 +110,14 @@ $('#lockRestore').onclick = run(async () => {
   if (r.cancelled) return;
   showLock('locked');
   $('#lockText').textContent = 'Backup restored. Unlock it with the master password it was made with.';
+});
+$('#lockDrive').onclick = run(async () => {
+  $('#lockDrive').disabled = true; $('#lockDrive').textContent = 'Waiting for Google sign-in in your browser…';
+  try {
+    const r = await call('vault-drive-restore');
+    showLock('locked');
+    $('#lockText').textContent = `Passwords from ${r.account} are here. Unlock with your master password; they'll stay in sync.`;
+  } finally { $('#lockDrive').disabled = false; $('#lockDrive').textContent = 'Get my passwords from Google Drive'; }
 });
 $('#lp1').addEventListener('input', () => { if (S.status === 'none') meter($('#lpStrength'), $('#lp1').value); });
 $('#lockForm').onsubmit = async e => {
@@ -144,6 +152,19 @@ function onLocked() {
   showLock('locked');
 }
 api.on('vault-locked', onLocked);
+// Another device's changes arrived through Google Drive sync.
+api.on('vault-changed', run(async () => {
+  if (S.status !== 'unlocked') return;
+  await call('vault-list');
+  renderAll();
+  if (S.mode === 'view' && S.selId) await select(S.selId, { keepMode: true });
+}));
+let syncWarned = false;
+api.on('vault-sync', st => {
+  if (S.status !== 'unlocked' || !st.needPassword || syncWarned) return;
+  syncWarned = true; // once per session; Settings shows it too
+  toast('Google Drive sync needs your master password from the other device.', { action: { label: 'Enter it', run: () => syncPasswordBox() } });
+});
 $('#tbLock').onclick = run(() => call('vault-lock'));
 
 // ---------- filtering ----------
@@ -581,10 +602,12 @@ $('#tbSettings').onclick = run(async () => {
       <div class="set-row"><div>Import<div class="d">CSV from Chrome, Edge, Brave, Firefox, Bitwarden or 1Password. Duplicates are skipped.</div></div><button class="btn ghost" id="stImport">Import CSV…</button></div>
       <div class="set-row"><div>Export<div class="d">Unencrypted CSV. Anyone with the file can read every password.</div></div><button class="btn danger" id="stExport">Export CSV…</button></div>` : ''}
     </div>
+    ${S.status === 'unlocked' ? '<div class="set-h">Google Drive sync</div><div id="gdBox"></div>' : ''}
     <div class="set-h">Browser extension</div><div id="afBox"></div>
     <div class="foot"><button class="btn primary" data-x>Done</button></div>`, {
     onMount: (m, close) => {
       drawAutofill(m.querySelector('#afBox'));
+      if (m.querySelector('#gdBox')) drawDrive(m.querySelector('#gdBox'));
       m.querySelectorAll('[data-theme]').forEach(b => { b.onclick = () => { api.send('settings', { theme: b.dataset.theme }); m.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b)); }; });
       m.querySelector('#stLock').onchange = e => api.send('settings', { vaultLock: e.target.value });
       m.querySelector('#stClear').onchange = e => { api.send('settings', { clipClear: e.target.value }); S.clear = Math.max(5, Math.min(300, +e.target.value || 30)); };
@@ -609,6 +632,50 @@ $('#tbSettings').onclick = run(async () => {
     },
   });
 });
+// Google Drive sync: connect / sync now / disconnect. Only the encrypted vault file goes to Drive.
+const ago = t => { const s = (Date.now() - t) / 1000; return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString(); };
+async function drawDrive(box) {
+  const st = await api.invoke('vault-sync-state');
+  if (!st.configured) { box.innerHTML = '<div class="set-row"><div>Not available<div class="d">This build has no Google sign-in set up (google-oauth.json).</div></div></div>'; return; }
+  box.innerHTML = st.account
+    ? `<div class="set-row"><div>${esc(st.account)}<div class="d">${st.error ? `<span style="color:var(--danger,#e5484d)">${esc(st.error)}</span>` : st.lastSync ? 'Synced ' + ago(st.lastSync) : 'Syncing…'}</div></div>
+        <div class="btnrow">${st.needPassword ? '<button class="btn primary" id="gdPw">Enter password…</button>' : '<button class="btn ghost" id="gdNow">Sync now</button>'}<button class="btn ghost" id="gdOff">Disconnect</button></div></div>`
+    : `<div class="set-row"><div>Back up and sync with Google Drive<div class="d">Your vault stays encrypted with your master password; Google only stores the locked file, in a hidden app folder. Sign in with the same account on another PC to get your passwords there.</div></div>
+        <button class="btn primary" id="gdOn">Connect…</button></div>`;
+  const on = (id, fn) => { const b = box.querySelector(id); if (b) b.onclick = run(async () => { b.disabled = true; try { await fn(b); } finally { drawDrive(box); } }); };
+  on('#gdOn', async b => {
+    b.textContent = 'Waiting for browser…';
+    const r = await call('vault-drive-connect');
+    renderAll();
+    if (r.sync.needPassword) syncPasswordBox(); else toast('Connected to Google Drive · synced');
+  });
+  on('#gdNow', async b => { b.textContent = 'Syncing…'; await call('vault-sync'); renderAll(); toast('Synced'); });
+  on('#gdPw', async () => { if (await syncPasswordBox()) toast('Synced'); });
+  on('#gdOff', async () => {
+    if (!(await confirmBox('Disconnect Google Drive?', 'This PC stops syncing. The encrypted copy stays on Google Drive, so your other devices keep working.', { ok: 'Disconnect' }))) return;
+    await call('vault-drive-disconnect');
+    toast('Google Drive disconnected');
+  });
+}
+// Drive's copy is locked with a different master password: changed on another device, or this PC had its own vault.
+function syncPasswordBox() {
+  return new Promise(res => modal(`<h3>Master password from Google Drive</h3><p class="muted" style="margin:0">The vault on Google Drive is locked with a different master password, probably changed on another device. Enter that password to merge both. <b>This PC will use that password from now on.</b></p>
+    <form class="ed"><input type="password" class="field" id="spPw" placeholder="Master password of the Drive vault" autocomplete="off">
+    <div class="err" id="spErr"></div>
+    <div class="foot"><button type="button" class="btn ghost" data-x>Not now</button><button class="btn primary">Sync</button></div></form>`, {
+    onMount: (m, close) => {
+      m.querySelector('[data-x]').onclick = () => close(false);
+      m.querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+        const btn = m.querySelector('button.primary');
+        btn.disabled = true; btn.textContent = 'Syncing…';
+        try { await call('vault-sync', { password: m.querySelector('#spPw').value }); close(true); renderAll(); syncWarned = false; }
+        catch (x) { m.querySelector('#spErr').textContent = x.message; btn.disabled = false; btn.textContent = 'Sync'; }
+      };
+    },
+    onClose: v => res(!!v),
+  }));
+}
 // Browser autofill settings: on/off, how to install the extension, which browsers are approved.
 async function drawAutofill(box) {
   const st = await api.invoke('vault-autofill-state');

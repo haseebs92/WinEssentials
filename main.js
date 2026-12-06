@@ -1,10 +1,11 @@
-const { app, BrowserWindow, clipboard, screen, ipcMain, desktopCapturer, Menu, Tray, nativeImage, nativeTheme, globalShortcut, shell, net, powerMonitor, session, dialog } = require('electron');
+const { app, BrowserWindow, clipboard, screen, ipcMain, desktopCapturer, Menu, Tray, nativeImage, nativeTheme, globalShortcut, shell, net, powerMonitor, session, dialog, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Worker } = require('worker_threads');
 const { autoUpdater } = require('electron-updater');
 const { createVaultService } = require('./vault-service');
+const { createDrive } = require('./gdrive');
 const { createAutofillServer } = require('./autofill-server');
 const Hotkeys = require('./hotkeys');
 const { execFile, spawn } = require('child_process');
@@ -506,7 +507,10 @@ const dialogs = {
   save: async opts => { const r = await dialog.showSaveDialog(parentWin(), { ...opts, defaultPath: path.join(app.getPath('documents'), opts.defaultPath) }); return r.canceled ? null : r.filePath; },
   open: async opts => { const r = await dialog.showOpenDialog(parentWin(), { ...opts, properties: ['openFile'] }); return r.canceled ? null : r.filePaths[0]; },
 };
-const vaultSvc = createVaultService({ ipcMain, shell, file: path.join(dir, 'vault.json'), settings: () => data.settings, copySecret, broadcast, dialogs });
+// Google Drive sync: refresh token encrypted with Windows DPAPI, tied to this Windows account.
+const drive = createDrive({ file: path.join(dir, 'gdrive.json'), openExternal: u => shell.openExternal(u),
+  protect: { encrypt: s => safeStorage.encryptString(s).toString('base64'), decrypt: b => safeStorage.decryptString(Buffer.from(b, 'base64')) } });
+const vaultSvc = createVaultService({ ipcMain, shell, file: path.join(dir, 'vault.json'), settings: () => data.settings, copySecret, broadcast, dialogs, drive });
 powerMonitor.on('lock-screen', vaultSvc.lock);
 powerMonitor.on('suspend', vaultSvc.lock);
 
