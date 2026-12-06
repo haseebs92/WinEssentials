@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy policy – Clipboard Panel</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:720px;margin:48px auto;padding:0 20px;color:#1f2328}a{color:#2563eb}</style></head>
+<body>
+<h1>Privacy policy</h1>
+<p><i>Clipboard Panel · last updated 6 December 2026</i></p>
+
+<h2>Summary</h2>
+<p>Clipboard Panel runs on your PC. It has no account system, no analytics and no servers of its own. The developer never receives your data.</p>
+
+<h2>Data stored on your PC</h2>
+<ul>
+<li><b>Clipboard history and screenshots</b> are kept only on your PC, in the app's local folder.</li>
+<li><b>The password vault</b> is encrypted on your PC with AES-256-GCM, using a key derived from your master password (scrypt). The master password is never stored or sent anywhere.</li>
+</ul>
+
+<h2>Google Drive backup and sync (optional)</h2>
+<p>If you choose to connect a Google account, the app requests these permissions:</p>
+<ul>
+<li><code>drive.appdata</code>: to store one file, your already-encrypted vault, in a hidden folder in your Google Drive that only this app can access. The app cannot see, read or change any of your other Drive files.</li>
+<li><code>openid</code> and <code>email</code>: to show which Google account is connected.</li>
+</ul>
+<p>Google receives only the encrypted vault file, which it cannot read without your master password. The sign-in token is stored on your PC, encrypted with Windows' data protection. You can disconnect at any time in the vault's Settings, and you can revoke access at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. Data received from Google APIs is used only to provide backup and sync to you; it is not shared with anyone, not used for advertising, and not transferred to the developer.</p>
+<p>Clipboard Panel's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+<h2>Website icons</h2>
+<p>To show a website's icon next to a saved login, the app downloads the icon from that website, or from DuckDuckGo's icon service if the site has none. Only the website's domain name is sent; no usernames or passwords.</p>
+
+<h2>Browser extension (optional)</h2>
+<p>The optional browser extension talks only to the app on your own PC, and only receives logins for the website you are on.</p>
+
+<h2>Updates</h2>
+<p>The app checks GitHub for new releases. GitHub sees a normal download request.</p>
+
+<h2>Contact</h2>
+<p>Questions: open an issue at <a href="https://github.com/haseebs92/WinEssentials/issues">github.com/haseebs92/WinEssentials</a>.</p>
+</body></html>
