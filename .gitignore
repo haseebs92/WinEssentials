@@ -4,3 +4,4 @@ dist/
 *.tmp.js
 google-oauth.json
 gdrive.json
+dist-*/

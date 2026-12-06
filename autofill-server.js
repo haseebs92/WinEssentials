@@ -6,6 +6,8 @@
 // - The browser registry entry only allows our extension ID to start the host.
 // - Each browser installation has a random token. Unknown tokens get nothing until the user approves the
 //   browser in a prompt showing a code that the extension shows too. Only token hashes are stored.
+// - A paired browser can also add a login, or update the password of an existing one for the same site and
+//   username (the "save password?" prompt). It can't read, list or delete anything else.
 // - Answers are limited to the requesting tab's site (vault-service matches by registrable domain), and
 //   the vault must be unlocked. Nothing is ever sent for another site, and no full vault listing exists.
 // Limitation: any program already running as this Windows user could read the extension's token and
@@ -27,10 +29,10 @@ function createAutofillServer({ pipe, autofill, tokens, saveTokens, approve, onU
 
     if (msg.type === 'pair') {
       if (paired) return { paired: true };
-      if (approving) return { error: 'busy', message: 'Another approval is already waiting in Clipboard Panel.' };
+      if (approving) return { error: 'busy', message: 'Another approval is already waiting in WinEssentials.' };
       approving = approve(codeOf(hash), browser);
       try {
-        if (!(await approving)) return { error: 'denied', message: 'Not approved in Clipboard Panel.' };
+        if (!(await approving)) return { error: 'denied', message: 'Not approved in WinEssentials.' };
       } finally { approving = null; }
       saveTokens([...tokens().filter(t => t.hash !== hash), { hash, browser, added: Date.now() }]);
       return { paired: true };
@@ -42,6 +44,9 @@ function createAutofillServer({ pipe, autofill, tokens, saveTokens, approve, onU
     if (status !== 'unlocked') return { status };
     if (msg.type === 'list') return { status, logins: autofill.list(String(msg.url || '')) };
     if (msg.type === 'fill') return { status, ...autofill.fill(String(msg.id || ''), String(msg.url || '')) };
+    const login = [String(msg.url || ''), String(msg.username || ''), String(msg.password || '')];
+    if (msg.type === 'check') return { status, ...autofill.check(...login) };
+    if (msg.type === 'save') return { status, ...autofill.save(...login) };
     return { status };
   }
 

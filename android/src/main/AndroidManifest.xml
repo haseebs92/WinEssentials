@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <!-- shared clipboard: a foreground service linked to the PC (connectedDevice needs one of the Wi-Fi permissions) -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+  <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+  <!-- usesCleartextTraffic: the PC link is plain HTTP on the home Wi-Fi (requests are HMAC-signed, the vault is encrypted).
+       largeHeap: the vault's key derivation (scrypt) needs one 128 MB buffer for a few seconds -->
+  <!-- to show other apps' icons on their logins (Android 11+ hides other apps unless asked) -->
+  <queries>
+    <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+  </queries>
+  <application android:label="WinEssentials" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
+      android:theme="@style/AppTheme" android:largeHeap="true" android:usesCleartextTraffic="true" android:allowBackup="false" android:supportsRtl="true">
+
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+        android:windowSoftInputMode="adjustResize">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <!-- Google sign-in finishes in the browser, whose page links back here -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="winessentials" />
+      </intent-filter>
+    </activity>
+    <activity android:name=".ItemActivity" android:exported="false" />
+    <activity android:name=".EditActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+    <activity android:name=".SaveActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity=""
+        android:theme="@style/Translucent" android:windowSoftInputMode="adjustResize" />
+    <activity android:name=".PickActivity" android:exported="false" android:excludeFromRecents="true"
+        android:taskAffinity="" android:windowSoftInputMode="adjustResize" />
+
+    <provider android:name=".ClipProvider" android:authorities="com.winessentials.app.clip" android:exported="false" android:grantUriPermissions="true" />
+    <service android:name=".ClipService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+    <receiver android:name=".BootReceiver" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+    <service android:name=".FillService" android:label="WinEssentials" android:exported="true"
+        android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+      <intent-filter><action android:name="android.service.autofill.AutofillService" /></intent-filter>
+      <meta-data android:name="android.autofill" android:resource="@xml/autofill" />
+    </service>
+  </application>
+</manifest>

@@ -16,9 +16,10 @@ const MIN_MASTER = 10;
 // then DuckDuckGo's icon service. Returned as a data: URL (the vault pages only allow data: images).
 const ICON_TYPES = [[/^\x89PNG/, 'image/png'], [/^\xff\xd8/, 'image/jpeg'], [/^GIF8/, 'image/gif'], [/^\0\0\x01\0/, 'image/x-icon'],
   [/^RIFF....WEBP/s, 'image/webp'], [/^\s*(<\?xml[^>]*>\s*)?<svg/i, 'image/svg+xml']];
+const webGet = u => fetch(u, { signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' } })
+  .then(r => { if (!r.ok) throw new Error(r.status); return r; });
 async function fetchIcon(host) {
-  const get = u => fetch(u, { signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' } })
-    .then(r => { if (!r.ok) throw new Error(r.status); return r; });
+  const get = webGet;
   const links = [];
   try {
     const r = await get(`https://${host}/`);
@@ -46,6 +47,33 @@ async function fetchIcon(host) {
 }
 const ICON_RETRY = 7 * 864e5;
 
+// ---------- friendly names for logins imported with a bare address ("accounts.riotgames.com" -> "Riot Games") ----------
+const SLD = new Set(['co', 'com', 'net', 'org', 'gov', 'ac', 'edu']);
+const registrable = host => { const p = host.split('.'); return p.length > 2 && SLD.has(p[p.length - 2]) && p[p.length - 1].length === 2 ? p.slice(-3).join('.') : p.slice(-2).join('.'); };
+const looksLikeHost = t => /^[a-z0-9-]+(\.[a-z0-9-]+)+\/?$/i.test(String(t).trim());
+const plainName = host => { const l = registrable(host).split('.')[0]; return l.charAt(0).toUpperCase() + l.slice(1); }; // offline fallback
+const unescape = s => s.replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;|&#160;/g, ' ').replace(/\s+/g, ' ').trim();
+// The site's own name from its homepage: og:site_name, application-name, or the part of <title> that matches the
+// domain ("Riot Games | Home" on riotgames.com). Only a name that matches the domain is trusted (not "Sign in").
+function pickName(html, host) {
+  const label = registrable(host).split('.')[0].toLowerCase();
+  const squash = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const fits = s => { const q = squash(s); return s.length <= 40 && q.length >= 2 && (q === label || (q.startsWith(label) || q.endsWith(label)) && q.length <= label.length + 10 || label.startsWith(q) && q.length >= label.length * 0.6); };
+  const meta = n => { const tag = (html.match(new RegExp(`<meta[^>]+(?:property|name)\s*=\s*["']${n}["'][^>]*>`, 'i')) || [''])[0]; return (tag.match(/content\s*=\s*["']([^"']+)["']/i) || [])[1]; };
+  const title = (html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1];
+  const cands = [meta('og:site_name'), meta('application-name'), meta('apple-mobile-web-app-title'), ...(title ? title.split(/\s*[|–—:·•]\s+|\s+-\s+/) : [])]
+    .filter(Boolean).map(unescape);
+  const all = cands.flatMap(s => [s.replace(/\s+[A-Za-z]{2}$/, ''), s]); // "Samsung pk" -> "Samsung"
+  return all.find(s => squash(s) === label) || all.find(fits) || '';
+}
+async function siteName(host) {
+  const site = registrable(host);
+  for (const u of [`https://${site}/`, ...(host !== site ? [`https://${host}/`] : [])]) {
+    try { const name = pickName((await (await webGet(u)).text()).slice(0, 300000), host); if (name) return name; } catch {}
+  }
+  return plainName(host);
+}
+
 function createVaultService({ ipcMain, shell, file, settings, copySecret, broadcast, dialogs, drive }) {
   const vault = new Vault(file);
   let lockTimer, reauthUntil = 0, failures = 0, blockedUntil = 0, lastGenerated = '';
@@ -59,9 +87,10 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     vault.lock();
     broadcast('vault-locked');
   }
-  function touch() { // auto-lock after N idle minutes of vault activity
+  function touch() { // optional auto-lock after N idle minutes of vault activity
     clearTimeout(lockTimer);
-    if (vault.unlocked) lockTimer = setTimeout(lock, settings().vaultLock * 60000);
+    const min = +settings().vaultLock || 0; // 0 = never
+    if (vault.unlocked && min > 0) lockTimer = setTimeout(lock, min * 60000);
   }
 
   // Older vaults: flat v1 logins without types/folders/trash. Normalize everything once after unlock.
@@ -262,7 +291,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
   const looksLikeVault = p => {
     try { const f = JSON.parse(fs.readFileSync(p, 'utf8')); return !!(f && f.kdf && f.iv && f.tag && f.data && (f.v === 1 || f.v === 2)); } catch { return false; }
   };
-  const BACKUP = [{ name: 'Clipboard Panel backup', extensions: ['cpvault'] }, { name: 'All files', extensions: ['*'] }];
+  const BACKUP = [{ name: 'WinEssentials backup', extensions: ['cpvault'] }, { name: 'All files', extensions: ['*'] }];
 
   // Backup = the encrypted vault file itself, so it's protected by the master password at backup time.
   handle('vault-backup', async () => {
@@ -279,7 +308,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     if (vault.exists()) throw new Error('A vault already exists here. Unlock it and use Restore to merge the backup in.');
     const from = await dialogs.open({ title: 'Choose a backup', filters: BACKUP });
     if (!from) return { cancelled: true };
-    if (!looksLikeVault(from)) throw new Error('That file isn’t a Clipboard Panel backup.');
+    if (!looksLikeVault(from)) throw new Error('That file isn’t a WinEssentials backup.');
     fs.copyFileSync(from, file);
     return { restored: true };
   });
@@ -290,7 +319,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     need();
     const from = await dialogs.open({ title: 'Choose a backup to merge', filters: BACKUP });
     if (!from) return { cancelled: true };
-    if (!looksLikeVault(from)) throw new Error('That file isn’t a Clipboard Panel backup.');
+    if (!looksLikeVault(from)) throw new Error('That file isn’t a WinEssentials backup.');
     pendingRestore = from;
     return { name: path.basename(from) };
   });
@@ -329,6 +358,27 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
     }
     vault.save();
     return { ...listing(), format, added, skipped };
+  });
+
+  // Logins named by a bare address (Chrome's CSV has no names) get the site's own name. Names typed by hand are left alone.
+  handle('vault-tidy-names', async () => {
+    need();
+    const hostFor = it => hostOf(it.url || '') || hostOf(it.title);
+    const todo = items().filter(it => !it.deletedAt && it.type === 'login' && looksLikeHost(it.title) && /[a-z]/i.test(hostFor(it)) && !/(^|\.)localhost$/i.test(hostFor(it)));
+    const names = new Map(), hosts = new Map(); // site -> a host of it
+    for (const it of todo) hosts.set(registrable(hostFor(it)), hostFor(it));
+    const sites = [...hosts.keys()];
+    for (let i = 0; i < sites.length; i += 8) { // 8 sites at a time
+      await Promise.all(sites.slice(i, i + 8).map(async s => names.set(s, await siteName(hosts.get(s)))));
+    }
+    if (!vault.unlocked) throw new Error('The vault was locked.');
+    let renamed = 0;
+    for (const it of todo) {
+      const name = names.get(registrable(hostFor(it)));
+      if (name && name !== it.title) { it.title = name; it.updated = Date.now(); renamed++; }
+    }
+    if (renamed) { vault.save(); broadcast('vault-changed'); }
+    return { ...listing(), renamed, checked: todo.length };
   });
 
   // Plain-text export: master password required again; the UI warns before calling this.
@@ -465,8 +515,7 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
   // ---------- browser autofill (called by autofill-server.js, never by pages) ----------
   // A login matches a page when both share the same site (registrable domain), e.g. github.com matches
   // gist.github.com, but github.com.evil.io does not. Only logins for the page's own site are ever returned.
-  const SLD = new Set(['co', 'com', 'net', 'org', 'gov', 'ac', 'edu']);
-  const site = host => { const p = host.split('.'); return p.length > 2 && SLD.has(p[p.length - 2]) && p[p.length - 1].length === 2 ? p.slice(-3).join('.') : p.slice(-2).join('.'); };
+  const site = registrable;
   const siteOf = h => (/^\d+(\.\d+){3}$/.test(h) ? h : site(h)); // IP addresses only match themselves
   const pageSite = url => { if (!/^https?:\/\//i.test(String(url))) return ''; const h = hostOf(url); return h ? siteOf(h) : ''; };
   const matchesPage = (it, url) => { const p = pageSite(url); const h = hostOf(it.url || ''); return !!p && !!h && siteOf(h) === p; };
@@ -488,9 +537,57 @@ function createVaultService({ ipcMain, shell, file, settings, copySecret, broadc
       touch();
       return { username: it.username, password: it.password, totp: it.totp ? totp.code(it.totp).code : '', site: pageSite(url) };
     },
+    // After you sign in somewhere: is this login new, a changed password, or already saved?
+    check(url, username, password) {
+      need();
+      const site = pageSite(url);
+      if (!site) throw new Error('Not a website.');
+      const it = savedLogin(url, username);
+      return { site, kind: !it ? 'new' : it.password === password ? 'same' : 'update' };
+    },
+    // "Save" in the browser's prompt: add the login, or update the password of the same site + username.
+    save(url, username, password) {
+      need();
+      const site = pageSite(url);
+      if (!site) throw new Error('Not a website.');
+      if (!password) throw new Error('Nothing to save.');
+      const now = Date.now();
+      let it = savedLogin(url, username);
+      const saved = it ? 'updated' : 'added';
+      if (it) {
+        if (it.password !== password) it.history = [{ password: it.password, changedAt: now }, ...it.history].slice(0, 20);
+        it.password = String(password).slice(0, 1000);
+        it.updated = now;
+      } else {
+        it = normalize({ id: crypto.randomUUID(), type: 'login', title: site, url: new URL(url).origin, username, password, created: now, updated: now });
+        items().push(it);
+      }
+      vault.save();
+      touch();
+      broadcast('vault-changed');
+      return { saved, site, id: it.id };
+    },
   };
+  const savedLogin = (url, username) => items().find(it => !it.deletedAt && it.type === 'login' && matchesPage(it, url)
+    && (it.username || '').trim().toLowerCase() === String(username || '').trim().toLowerCase());
 
-  return { lock, touch, autofill, get unlocked() { return vault.unlocked; } };
+  // The phone app's edits (phone-link.js POST /vault): its whole encrypted file, merged like a Drive copy
+  // (per item, the newer edit wins). Returns this vault's file afterwards, which the phone adopts.
+  async function mergePhone(text) {
+    if (!vault.unlocked) throw Object.assign(new Error('Unlock the password vault on the PC, then sync again.'), { status: 423 });
+    let f;
+    try { f = JSON.parse(text); } catch { throw Object.assign(new Error('The phone sent a damaged vault.'), { status: 400 }); }
+    let o;
+    try { o = await vault.open(f); } catch (e) {
+      throw Object.assign(new Error(e.needPassword ? 'The master password was changed. Unlock the phone app with the new one.' : e.message), { status: 409 });
+    }
+    const before = digest(vault.data);
+    mergeIn(o.data);
+    if (digest(vault.data) !== before) { vault.save(); broadcast('vault-changed'); }
+    return fs.readFileSync(file, 'utf8');
+  }
+
+  return { lock, touch, autofill, mergePhone, get unlocked() { return vault.unlocked; } };
 }
 
-module.exports = { createVaultService };
+module.exports = { createVaultService, pickName, plainName };

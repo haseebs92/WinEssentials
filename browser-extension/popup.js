@@ -1,4 +1,4 @@
-// Popup: shows the logins Clipboard Panel has for the current site, and fills one on click.
+// Popup: shows the logins WinEssentials has for the current site, and fills one on click.
 const main = document.getElementById('main');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ask = msg => chrome.runtime.sendMessage(msg);
@@ -14,13 +14,13 @@ async function show() {
     return;
   }
   if (r.error === 'not-paired') {
-    main.innerHTML = `<p class="muted">Connect this browser to Clipboard Panel. You'll be asked to approve it in the app.</p><button class="btn" id="pair">Connect</button>`;
+    main.innerHTML = `<p class="muted">Connect this browser to WinEssentials. You'll be asked to approve it in the app.</p><button class="btn" id="pair">Connect</button>`;
     document.getElementById('pair').onclick = pair;
     return;
   }
-  if (r.status === 'none') { main.innerHTML = '<p class="muted">Create your vault in Clipboard Panel first.</p>'; return; }
+  if (r.status === 'none') { main.innerHTML = '<p class="muted">Create your vault in WinEssentials first.</p>'; return; }
   if (r.status === 'locked') {
-    main.innerHTML = '<p class="muted">Your vault is locked.</p><button class="btn" id="unlock">Unlock in Clipboard Panel</button>';
+    main.innerHTML = '<p class="muted">Your vault is locked.</p><button class="btn" id="unlock">Unlock in WinEssentials</button>';
     document.getElementById('unlock').onclick = () => { ask({ type: 'unlock' }); window.close(); };
     return;
   }
@@ -40,7 +40,7 @@ async function show() {
 
 async function pair() {
   const { code } = await ask({ type: 'code' });
-  main.innerHTML = `<p class="muted">Approve this browser in the Clipboard Panel window that just opened. Check it shows the same code:</p><div class="code">${esc(code)}</div>`;
+  main.innerHTML = `<p class="muted">Approve this browser in the WinEssentials window that just opened. Check it shows the same code:</p><div class="code">${esc(code)}</div>`;
   const r = await ask({ type: 'pair' });
   if (r.paired) return show();
   main.innerHTML = `<p class="muted err">${esc(r.message || 'Not approved.')}</p><button class="btn" id="pair">Try again</button>`;

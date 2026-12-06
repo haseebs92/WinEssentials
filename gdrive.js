@@ -75,7 +75,7 @@ function createDrive({ file, openExternal, protect }) {
           if (u.pathname !== '/') return resp.writeHead(404).end();
           const code = u.searchParams.get('state') === state && u.searchParams.get('code');
           resp.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-            .end(`<p style="font:16px system-ui;margin:48px">${code ? 'Signed in. You can close this tab and go back to Clipboard Panel.' : 'Sign-in didn’t complete. You can close this tab.'}</p>`);
+            .end(`<p style="font:16px system-ui;margin:48px">${code ? 'Signed in. You can close this tab and go back to WinEssentials.' : 'Sign-in didn’t complete. You can close this tab.'}</p>`);
           clearTimeout(t);
           if (code) res(code);
           else rej(new Error(u.searchParams.get('error') === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in failed.'));

@@ -262,11 +262,15 @@ function folderBox(folder) {
 
 // ---------- list ----------
 function renderList() {
-  const list = visible();
+  const order = Object.keys(TYPES);
+  const grouped = S.view.kind !== 'type' && S.view.kind !== 'recent';
+  const list = grouped ? visible().sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type)) : visible(); // stable: keeps the chosen sort inside each section
+  const head = (it, i) => grouped && (i === 0 || list[i - 1].type !== it.type)
+    ? `<div class="sect">${esc(TYPES[it.type].plural)}<span>${list.filter(x => x.type === it.type).length}</span></div>` : '';
   $('#listTitle').textContent = `${viewTitle()} · ${list.length}`;
   const trash = S.view.kind === 'trash' && !$('#q').value.trim();
   $('#items').innerHTML = (trash && list.length ? `<div style="padding:2px 4px 8px"><button class="btn danger" id="emptyTrash" style="width:100%">${ic('trash')}Empty trash</button></div>` : '')
-    + (list.length ? list.map(it => `<div class="row${it.id === S.selId ? ' sel' : ''}" role="option" data-id="${esc(it.id)}" aria-selected="${it.id === S.selId}">
+    + (list.length ? list.map((it, i) => `${head(it, i)}<div class="row${it.id === S.selId ? ' sel' : ''}" role="option" data-id="${esc(it.id)}" aria-selected="${it.id === S.selId}">
       ${tile(it)}<div class="meta"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.subtitle || TYPES[it.type].label)}</div></div>
       ${it.favorite ? `<span class="fav">${ic('star')}</span>` : ''}</div>`).join('') : emptyList());
   return list;
@@ -592,7 +596,9 @@ $('#tbSettings').onclick = run(async () => {
   modal(`<h3>Settings</h3>
     <div>
       <div class="set-row"><div>Theme<div class="d">System follows your Windows setting.</div></div><div class="seg">${seg}</div></div>
-      <div class="set-row"><div>Auto-lock<div class="d">Lock after this many idle minutes.</div></div><input class="field" type="number" min="1" max="240" id="stLock" value="${st.vaultLock}"></div>
+      <div class="set-row"><div>Auto-lock<div class="d">Lock the vault after it hasn't been used for a while.</div></div>
+        <select class="field" id="stLock" style="width:150px">${[[0, 'Never'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [240, '4 hours'], [+st.vaultLock, st.vaultLock + ' minutes']].filter((o, i, a) => a.findIndex(x => x[0] === o[0]) === i).map(([v, l]) => `<option value="${v}" ${+st.vaultLock === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="set-row"><div>Lock with Windows<div class="d">Also lock when you lock Windows or the PC sleeps.</div></div><label class="switch"><input type="checkbox" id="stLockWin" ${st.vaultLockWin ? 'checked' : ''}></label></div>
       <div class="set-row"><div>Clear clipboard<div class="d">Seconds before a copied secret is wiped.</div></div><input class="field" type="number" min="5" max="300" id="stClear" value="${st.clipClear}"></div>
       <div class="set-row"><div>Hide vault from screenshots<div class="d">Screen captures and shares show a blank window.</div></div><label class="switch"><input type="checkbox" id="stProt" ${st.vaultProtect ? 'checked' : ''}></label></div>
       ${S.status === 'unlocked' ? `<div class="set-row"><div>Master password<div class="d">Re-encrypts the vault with a new key.</div></div><button class="btn ghost" id="stMaster">Change…</button></div>
@@ -600,16 +606,20 @@ $('#tbSettings').onclick = run(async () => {
       <div class="set-row"><div>Encrypted backup<div class="d">A copy of your vault, locked with your current master password.</div></div>
         <div class="btnrow"><button class="btn ghost" id="stBackup">Back up…</button><button class="btn ghost" id="stRestore">Restore…</button></div></div>
       <div class="set-row"><div>Import<div class="d">CSV from Chrome, Edge, Brave, Firefox, Bitwarden or 1Password. Duplicates are skipped.</div></div><button class="btn ghost" id="stImport">Import CSV…</button></div>
+      <div class="set-row"><div>Tidy names<div class="d">Logins named like accounts.riotgames.com get the site’s real name (Riot Games). Names you typed are kept.</div></div><button class="btn ghost" id="stTidy">Tidy names</button></div>
       <div class="set-row"><div>Export<div class="d">Unencrypted CSV. Anyone with the file can read every password.</div></div><button class="btn danger" id="stExport">Export CSV…</button></div>` : ''}
     </div>
     ${S.status === 'unlocked' ? '<div class="set-h">Google Drive sync</div><div id="gdBox"></div>' : ''}
+    <div class="set-h">Phone (over Wi-Fi)</div><div id="phBox"></div>
     <div class="set-h">Browser extension</div><div id="afBox"></div>
     <div class="foot"><button class="btn primary" data-x>Done</button></div>`, {
     onMount: (m, close) => {
       drawAutofill(m.querySelector('#afBox'));
+      drawPhone(m.querySelector('#phBox'));
       if (m.querySelector('#gdBox')) drawDrive(m.querySelector('#gdBox'));
       m.querySelectorAll('[data-theme]').forEach(b => { b.onclick = () => { api.send('settings', { theme: b.dataset.theme }); m.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b)); }; });
       m.querySelector('#stLock').onchange = e => api.send('settings', { vaultLock: e.target.value });
+      m.querySelector('#stLockWin').onchange = e => api.send('settings', { vaultLockWin: e.target.checked });
       m.querySelector('#stClear').onchange = e => { api.send('settings', { clipClear: e.target.value }); S.clear = Math.max(5, Math.min(300, +e.target.value || 30)); };
       m.querySelector('#stProt').onchange = e => api.send('settings', { vaultProtect: e.target.checked });
       const mb = m.querySelector('#stMaster');
@@ -622,6 +632,15 @@ $('#tbSettings').onclick = run(async () => {
         if (r.cancelled) return;
         renderAll();
         toast(`Imported ${r.added} item${r.added === 1 ? '' : 's'} from ${r.format}${r.skipped ? ` · ${r.skipped} duplicate${r.skipped === 1 ? '' : 's'} skipped` : ''}`, { ms: 5000 });
+      });
+      on('#stTidy', async () => {
+        const b = m.querySelector('#stTidy');
+        b.disabled = true; b.textContent = 'Looking up names…';
+        try {
+          const r = await call('vault-tidy-names');
+          renderAll();
+          toast(r.renamed ? `Renamed ${r.renamed} login${r.renamed === 1 ? '' : 's'}` : 'All names already look fine');
+        } finally { b.disabled = false; b.textContent = 'Tidy names'; }
       });
       on('#stExport', async () => {
         if (!(await confirmBox('Export without encryption?', 'The CSV file will contain every password in plain text. Store it somewhere safe and delete it when you’re done.', { ok: 'Export anyway', danger: true }))) return;
@@ -675,6 +694,46 @@ function syncPasswordBox() {
     },
     onClose: v => res(!!v),
   }));
+}
+// Phone app over Wi-Fi (phone-link.js): pair with a 6-digit code, then the phone fetches the encrypted vault at home.
+async function drawPhone(box) {
+  const st = await api.invoke('vault-phone-state');
+  const ago = t => (t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'never');
+  box.innerHTML = `<div class="set-row"><div>Sync with my phone<div class="d">The WinEssentials phone app gets your vault from this PC when both are on the same Wi-Fi. It stays encrypted with your master password.</div></div>
+      <label class="switch"><input type="checkbox" id="phOn" ${st.enabled ? 'checked' : ''}></label></div>
+    <div class="set-row"><div>Shared clipboard<div class="d">Text you copy on this PC is copied on your phone too, ready to paste. Passwords from the vault are never sent.${st.listening ? ' · <b>Phone connected</b>' : ''}</div></div>
+      <label class="switch"><input type="checkbox" id="phClip" ${st.clip ? 'checked' : ''}></label></div>
+    <div class="set-row"><div>Connect a phone<div class="d">Shows a code to type into the phone app.</div></div><button class="btn ghost" id="phPair">Connect phone…</button></div>
+    ${st.phones.length ? `<div class="set-row" style="display:block"><div>Connected phones</div>${st.phones.map(p => `<div class="set-row" style="padding:6px 0">
+      <span>${esc(p.name)} <span class="d">· last synced ${esc(ago(p.lastSeen))}</span></span><button class="btn ghost" data-phrm="${esc(p.id)}">Remove</button></div>`).join('')}</div>` : ''}`;
+  box.querySelector('#phClip').onchange = run(async e => { await call('vault-phone-clip', { enabled: e.target.checked }); });
+  box.querySelector('#phOn').onchange = run(async e => { await call('vault-phone-set', { enabled: e.target.checked }); drawPhone(box); });
+  box.querySelector('#phPair').onclick = run(async () => { await call('vault-phone-pair'); pairPhoneBox(() => drawPhone(box)); });
+  box.querySelectorAll('[data-phrm]').forEach(b => { b.onclick = run(async () => { await call('vault-phone-remove', { id: b.dataset.phrm }); toast('Phone removed'); drawPhone(box); }); });
+}
+function pairPhoneBox(after) {
+  let timer;
+  modal(`<h3>Connect your phone</h3><div id="ppBody"></div><div class="foot"><button class="btn ghost" data-x>Close</button></div>`, {
+    onMount: (m, close) => {
+      m.querySelector('[data-x]').onclick = () => close();
+      const draw = async () => {
+        const st = await api.invoke('vault-phone-state');
+        const b = m.querySelector('#ppBody');
+        if (!b) return clearInterval(timer);
+        if (st.pairing && st.pairing.paired) { b.innerHTML = `<p>✓ Connected to <b>${esc(st.pairing.paired)}</b>. It will now get your passwords whenever it's on this Wi-Fi.</p>`; clearInterval(timer); return; }
+        if (!st.pairing) { b.innerHTML = '<p class="muted">The code expired. Close this and click Connect phone again.</p>'; clearInterval(timer); return; }
+        const left = Math.max(0, Math.round((st.pairing.until - Date.now()) / 1000));
+        b.innerHTML = `<ol class="muted" style="margin:0 0 12px;padding-left:18px;line-height:1.7"><li>Connect your phone to the same Wi-Fi as this PC.</li>
+          <li>Open WinEssentials on the phone and tap <b>Connect to my PC</b>.</li><li>Type this code:</li></ol>
+          <div style="font:600 38px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.18em;text-align:center;padding:10px 0">${st.pairing.code.slice(0, 3)} ${st.pairing.code.slice(3)}</div>
+          <p class="d" style="text-align:center;margin:4px 0 0">Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} · If the phone can't find this PC, enter ${st.addresses.map(esc).join(' or ') || 'this PC’s address'}</p>
+          <p class="d" style="margin-top:10px">If Windows asks whether WinEssentials may use the network, allow it on private networks.</p>`;
+      };
+      draw();
+      timer = setInterval(draw, 1000);
+    },
+    onClose: () => { clearInterval(timer); api.invoke('vault-phone-cancel'); after(); },
+  });
 }
 // Browser autofill settings: on/off, how to install the extension, which browsers are approved.
 async function drawAutofill(box) {
@@ -755,7 +814,7 @@ $('#tbHelp').onclick = run(async () => {
   const { keys } = await api.invoke('hotkeys-get');
   const global = [[keys.vault, 'Open this window from anywhere'], [keys.quick, 'Quick access from anywhere']].filter(([k]) => k).map(([k, d]) => [Hotkeys.display(k), d]);
   modal(`<h3>Keyboard shortcuts</h3><div class="keys">${[...global, ...SHORTCUTS].map(([k, d]) => `<kbd>${esc(k)}</kbd><span>${esc(d)}</span>`).join('')}</div>
-  <p class="muted" style="margin:0;font-size:12.5px">Change the global ones in Clipboard Panel → Settings → Keyboard shortcuts.</p>
+  <p class="muted" style="margin:0;font-size:12.5px">Change the global ones in WinEssentials → Settings → Keyboard shortcuts.</p>
   <div class="foot"><button class="btn primary" data-x>Close</button></div>`, { onMount: (m, close) => { m.querySelector('[data-x]').onclick = () => close(); } });
 });
 

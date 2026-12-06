@@ -50,7 +50,7 @@ addEventListener('focus', () => { if (view === 'search') $('q').focus(); });
 
 $('gear').onclick = () => {
   loadHotkeys();
-  $('sMax').value = D.settings.max; $('sPos').value = D.settings.position; $('sStart').checked = D.settings.startup; $('sHover').checked = D.settings.hover; $('sLock').value = D.settings.vaultLock;
+  $('sMax').value = D.settings.max; $('sPos').value = D.settings.position; $('sStart').checked = D.settings.startup; $('sHover').checked = D.settings.hover; if (![...$('sLock').options].some(o => +o.value === +D.settings.vaultLock)) $('sLock').add(new Option(D.settings.vaultLock + ' minutes', D.settings.vaultLock)); $('sLock').value = D.settings.vaultLock;
   $('settings').hidden = false;
 };
 $('sMax').onchange = () => api.send('settings', { max: $('sMax').value });
@@ -228,6 +228,16 @@ async function vaultRefresh() {
   VS = { status: s.status, clear: s.clear, min: s.minMaster, items: s.status === 'unlocked' ? (await vCall('vault-list')).items : [] };
   render();
 }
+const SITE_ICONS = new Map(); // url -> data: URL ('' = none, null = loading)
+function siteIco(it, label) {
+  const src = it.url && SITE_ICONS.get(it.url);
+  if (src) return `<span class="ico site"><img src="${esc(src)}" alt=""></span>`;
+  if (it.url && !SITE_ICONS.has(it.url)) {
+    SITE_ICONS.set(it.url, null);
+    api.invoke('vault-icon', { url: it.url }).then(r => { SITE_ICONS.set(it.url, (r && r.src) || ''); if (r && r.src) drawVault(); }, () => SITE_ICONS.delete(it.url));
+  }
+  return `<span class="ico" style="background:hsl(${hue(label)} 55% 42%)">${esc((label.match(/[a-z0-9]/i) || ['?'])[0].toUpperCase())}</span>`;
+}
 function drawVault() {
   if (view !== 'vault') return;
   const L = $('list'), s = VS.status;
@@ -253,7 +263,7 @@ function drawVault() {
         <button class="ib" id="vFull" title="Open the full vault (all items, cards, notes, trash)">${ico('all')}</button>
         <button class="ib" id="vLock" title="Lock now">${ico('lock')}</button></div>`
       + items.map(it => `<div class="card vrow" data-id="${it.id}" title="Click to view or edit">
-          <span class="ico" style="background:hsl(${hue(name(it))} 55% 42%)">${esc((name(it).match(/[a-z0-9]/i) || ['?'])[0].toUpperCase())}</span>
+          ${siteIco(it, name(it))}
           <div class="meta"><div class="ell">${esc(name(it))}${it.favorite ? ` <span class="star">${ico('star')}</span>` : ''}</div>
             <div class="sub ell">${esc(it.username || '—')}</div></div>
           <div class="vact">

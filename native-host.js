@@ -1,5 +1,5 @@
 // Native messaging host. The browser starts this (through the .bat the app writes) once per message,
-// run by the app's own executable in Node mode. It relays the one message to the running Clipboard Panel
+// run by the app's own executable in Node mode. It relays the one message to the running WinEssentials
 // over a local named pipe and relays the answer back. It holds nothing and decides nothing itself.
 const net = require('net');
 
@@ -45,6 +45,6 @@ function relay(msg) {
     try { reply(JSON.parse(out.slice(0, i))); } catch { reply({ error: 'bad-reply' }); }
     sock.destroy();
   });
-  sock.on('error', () => reply({ error: 'not-installed', message: 'Clipboard Panel isn’t running, or browser integration is off.' }));
-  setTimeout(() => reply({ error: 'timeout', message: 'Clipboard Panel didn’t answer.' }), 120000).unref();
+  sock.on('error', () => reply({ error: 'not-installed', message: 'WinEssentials isn’t running, or browser integration is off.' }));
+  setTimeout(() => reply({ error: 'timeout', message: 'WinEssentials didn’t answer.' }), 120000).unref();
 }

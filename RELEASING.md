@@ -24,6 +24,21 @@ You need a GitHub token: GitHub → Settings → Developer settings → Fine-gra
    $env:GH_TOKEN = "your-token"; npm run release
    ```
 
-   `release.js` pushes your branch and creates the `v<version>` release and tag. Then electron-builder builds `Clipboard-Panel-Setup-<version>.exe` and uploads it with `latest.yml` and the blockmap.
+   `release.js` pushes your branch and creates the `v<version>` release and tag. Then electron-builder builds `WinEssentials-Setup-<version>.exe` and uploads it with `latest.yml` and the blockmap.
 
-If the build fails with `EBUSY` on files in `dist`, quit the running Clipboard Panel (tray → Quit), delete `dist`, and run it again.
+   It also attaches the Android app, `dist/WinEssentials-Android-<versionName>.apk`, if it was built (below).
+
+## Android app
+
+Built without Android Studio, with the JDK and Android SDK that come with Unity (`android/local.properties` points at the SDK and isn't committed):
+
+```powershell
+cd android
+$env:JAVA_HOME = "C:\Program Files\Unity\Hub\Editor\6000.4.11f1\Editor\Data\PlaybackEngines\AndroidPlayer\OpenJDK"
+gradle assembleRelease
+copy build\outputs\apk\release\WinEssentials-release.apk ..\dist\WinEssentials-Android-<versionName>.apk
+```
+
+Bump `versionCode` and `versionName` in `android/build.gradle` for each new phone version. Keep signing with the same key, or phones can't update over the old app.
+
+If the build fails with `EBUSY` on files in `dist`, quit the running WinEssentials (tray → Quit), delete `dist`, and run it again.

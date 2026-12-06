@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Clipboard Panel Passwords",
-  "version": "1.0.0",
-  "description": "Fill logins from your Clipboard Panel vault. Talks only to the Clipboard Panel app on this PC.",
+  "name": "WinEssentials Passwords",
+  "version": "1.1.0",
+  "description": "Fill and save logins with your WinEssentials vault. Talks only to the WinEssentials app on this PC.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPEkwTi2itj4lbIsEUvvm2OAQ5Ia4O6tSuRKpyqH8z78t6Ty2n/Wqh69G9kgdxRAl2vzXp/VlLEZJdo+xNN8lmFsaM2n6IkGCKbEMP5gJ2jiYoVjCW5xreht58Ckg+M8NgncBntM0AT2c/lQEUcyA0TZXkTeCi9w7ox1OQvKMqAeOVGEORYVWAxKi4fI2a9uUVEDgNhIHKaXiHLc7RSpl0KdXI3OP49UlDIJfMxn4JuROAN5oi/M4+0gi6AWR+HZdAVDepFfs2N/g6Wbb+kuS0YdJJebJPsmolyLJNYYFMkm4IgzzxdywVQMnPGdo/9wHcPEecY804zYj+uQ9REfOwIDAQAB",
   "permissions": [
     "nativeMessaging",
@@ -15,7 +15,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Clipboard Panel"
+    "default_title": "WinEssentials"
   },
   "icons": {
     "16": "icon16.png",
@@ -29,5 +29,18 @@
       },
       "description": "Fill the login for this site"
     }
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
 }

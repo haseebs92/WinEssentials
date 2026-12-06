@@ -173,6 +173,8 @@
   .vbar .dash { flex: 1; min-height: 46px; }
   .vbar .ib { height: 46px; width: 46px; border: 1px solid var(--line); }
   .card.vrow { display: flex; align-items: center; gap: 12px; padding: 9px 8px 9px 12px; min-height: 56px; }
+  .vrow .ico.site { background: #fff; overflow: hidden; }
+  .vrow .ico.site img { width: 20px; height: 20px; object-fit: contain; }
   .vrow .ico { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; flex: none; color: #fff; font-weight: 600; }
   .vrow .meta { min-width: 0; flex: 1; }
   .vrow .star svg { width: 13px; height: 13px; fill: #fbbf24; stroke: #fbbf24; vertical-align: -1px; }
@@ -221,7 +223,9 @@
       </label>
       <label>Show when mouse touches the screen edge <input type="checkbox" id="sHover"></label>
       <label>Launch at Windows startup <input type="checkbox" id="sStart"></label>
-      <label>Lock passwords after idle (minutes) <input type="number" id="sLock" min="1" max="240"></label>
+      <label>Lock passwords when idle
+        <select id="sLock"><option value="0">Never</option><option value="1">1 minute</option><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="240">4 hours</option></select>
+      </label>
       <div class="hint">Pinned items don't count toward the limit.</div>
       <div class="kh">Keyboard shortcuts</div>
       <div id="hkList"></div>

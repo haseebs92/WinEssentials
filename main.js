@@ -7,9 +7,12 @@ const { autoUpdater } = require('electron-updater');
 const { createVaultService } = require('./vault-service');
 const { createDrive } = require('./gdrive');
 const { createAutofillServer } = require('./autofill-server');
+const { createPhoneLink } = require('./phone-link');
 const Hotkeys = require('./hotkeys');
 const { execFile, spawn } = require('child_process');
 
+// Renamed from Clipboard Panel in 1.4.0: keep using the old data folder so the vault, history and settings carry over.
+app.setPath('userData', path.join(app.getPath('appData'), 'Clipboard Panel'));
 if (!app.requestSingleInstanceLock()) app.quit();
 
 
@@ -18,13 +21,15 @@ const imgDir = path.join(dir, 'img');
 const dataFile = path.join(dir, 'data.json');
 fs.mkdirSync(imgDir, { recursive: true });
 
-const data = { settings: { max: 30, position: 'right', startup: true, hover: true, vaultLock: 5, clipClear: 30, theme: 'system', vaultProtect: true, autofill: false, autofillTokens: [], hotkeys: {} }, clips: [], shots: [] };
+const data = { settings: { max: 30, position: 'right', startup: true, hover: true, vaultLock: 0, vaultLockWin: false, phoneSync: false, phoneClip: true, phones: [], clipClear: 30, theme: 'system', vaultProtect: true, autofill: false, autofillTokens: [], hotkeys: {} }, clips: [], shots: [] };
 try {
   const saved = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
   Object.assign(data.settings, saved.settings);
   data.clips = saved.clips || [];
   data.shots = saved.shots || [];
 } catch {}
+// 1.3.4: auto-lock became optional (0 = never) and off by default; move the old default (5 minutes) to never, once.
+if (!data.settings.lockV2) { if (data.settings.vaultLock === 5) data.settings.vaultLock = 0; data.settings.lockV2 = true; }
 
 nativeTheme.themeSource = ['dark', 'light'].includes(data.settings.theme) ? data.settings.theme : 'system';
 let secretOnClipboard = null;
@@ -73,17 +78,36 @@ function fileSize(f) {
 }
 
 // ponytail: polls every 700ms (Electron has no clipboard-change event); a native listener would cost a C++ addon.
+// Shared clipboard (phone-link.js): images go to the phone as PNG, at most 2048 px. The same image isn't sent twice within 3 s
+// (copying from the panel, a screenshot and the clipboard poll can all see one image).
+let phoneSent = { key: '', at: 0 };
+function imageToPhone(img, key) {
+  if (data.settings.phoneClip === false || img.isEmpty() || (key === phoneSent.key && Date.now() - phoneSent.at < 3000)) return;
+  phoneSent = { key, at: Date.now() };
+  const { width, height } = img.getSize(), s = Math.min(1, 2048 / Math.max(width, height));
+  phoneLink.pushClip('', (s < 1 ? img.resize({ width: Math.round(width * s), height: Math.round(height * s) }) : img).toPNG());
+}
+
 function poll() {
   let item, image;
   const fb = clipboard.readBuffer('FileNameW'); // Explorer "copy file" (first file only)
-  if (fb.length) item = fileItem(fb.toString('utf16le').split('\0')[0]);
+  if (fb.length) {
+    item = fileItem(fb.toString('utf16le').split('\0')[0]);
+    if (item.key !== lastKey && /\.(png|jpe?g|gif|bmp|webp)$/i.test(item.file)) imageToPhone(nativeImage.createFromPath(item.file), item.key); // an image file copied in Explorer
+  }
   else {
     const t = clipboard.readText();
     if (t === secretOnClipboard) return; // a vault password: never goes into history
-    if (t.trim()) item = textItem(t);
+    if (t.trim()) {
+      item = textItem(t);
+      if (item.key !== lastKey && data.settings.phoneClip !== false) phoneLink.pushClip(t); // shared clipboard (phone-link.js)
+    }
     else {
       const img = clipboard.readImage();
-      if (!img.isEmpty()) { image = img; item = { kind: 'image', key: keyOf(img) }; }
+      if (!img.isEmpty()) {
+        image = img; item = { kind: 'image', key: keyOf(img) };
+        if (item.key !== lastKey) imageToPhone(img, item.key);
+      }
     }
   }
   if (!item || item.key === lastKey) return;
@@ -176,6 +200,7 @@ async function capture() {
     const img = full.crop({ x: Math.round(rect.x * k), y: Math.round(rect.y * k), width: Math.round(rect.w * k), height: Math.round(rect.h * k) });
     clipboard.writeImage(img);
     lastKey = keyOf(clipboard.readImage()); // keep it out of clipboard history; it lives in Screenshots
+    imageToPhone(img, lastKey);
     add('shots', { kind: 'image', key: keyOf(img) + ':' + Date.now() }, img);
     showPanel('shot');
   }
@@ -442,7 +467,7 @@ function findItem({ list, id }) {
 }
 
 function copyItem(it) {
-  if (it.kind === 'image') clipboard.writeImage(nativeImage.createFromPath(it.img));
+  if (it.kind === 'image') { const img = nativeImage.createFromPath(it.img); clipboard.writeImage(img); imageToPhone(img, keyOf(img)); }
   else clipboard.writeText(it.kind === 'file' ? it.file : it.text); // ponytail: files paste back as their path, not as a file
 }
 
@@ -458,21 +483,8 @@ function applyStartup() {
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!data.settings.startup });
 }
 
-// 32x32 tray icon drawn in code: blue tile with a white clipboard.
-function trayIcon() {
-  const s = 32, buf = Buffer.alloc(s * s * 4);
-  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
-    const o = (y * s + x) * 4;
-    const tile = x > 1 && x < 30 && y > 1 && y < 30;
-    const page = x >= 9 && x <= 22 && y >= 8 && y <= 25 && !(x >= 11 && x <= 20 && y >= 10 && y <= 23);
-    const clip = x >= 12 && x <= 19 && y >= 5 && y <= 9;
-    const lines = x >= 13 && x <= 18 && (y === 14 || y === 18);
-    const white = page || clip || lines;
-    if (!tile) continue;
-    buf[o] = white ? 255 : 0xf6; buf[o + 1] = white ? 255 : 0x82; buf[o + 2] = white ? 255 : 0x3b; buf[o + 3] = 255;
-  }
-  return nativeImage.createFromBitmap(buf, { width: s, height: s });
-}
+// App icon (assets/icon.svg, rendered to a multi-size .ico): tray, windows and taskbar.
+const trayIcon = () => nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.ico'));
 
 ipcMain.handle('state', () => data);
 
@@ -511,8 +523,10 @@ const dialogs = {
 const drive = createDrive({ file: path.join(dir, 'gdrive.json'), openExternal: u => shell.openExternal(u),
   protect: { encrypt: s => safeStorage.encryptString(s).toString('base64'), decrypt: b => safeStorage.decryptString(Buffer.from(b, 'base64')) } });
 const vaultSvc = createVaultService({ ipcMain, shell, file: path.join(dir, 'vault.json'), settings: () => data.settings, copySecret, broadcast, dialogs, drive });
-powerMonitor.on('lock-screen', vaultSvc.lock);
-powerMonitor.on('suspend', vaultSvc.lock);
+// optional (Settings): also lock when Windows locks or the PC sleeps
+const lockWithWindows = () => { if (data.settings.vaultLockWin) vaultSvc.lock(); };
+powerMonitor.on('lock-screen', lockWithWindows);
+powerMonitor.on('suspend', lockWithWindows);
 
 // Full vault window (the panel tab is the quick-access view of the same vault).
 let vaultWin = null;
@@ -520,7 +534,7 @@ const overlay = () => nativeTheme.shouldUseDarkColors ? { color: '#11151c', symb
 function openVaultWindow() {
   if (vaultWin && !vaultWin.isDestroyed()) { if (vaultWin.isMinimized()) vaultWin.restore(); vaultWin.show(); vaultWin.focus(); return; }
   vaultWin = new BrowserWindow({
-    width: 1180, height: 760, minWidth: 880, minHeight: 560, show: false, title: 'Clipboard Panel · Passwords',
+    width: 1180, height: 760, minWidth: 880, minHeight: 560, show: false, title: 'WinEssentials · Passwords',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#11151c' : '#f4f6f9',
     titleBarStyle: 'hidden', titleBarOverlay: overlay(), icon: trayIcon(),
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
@@ -570,9 +584,9 @@ const autofillServer = createAutofillServer({
   saveTokens: t => { data.settings.autofillTokens = t; save(); },
   approve: async (code, browser) => {
     app.focus({ steal: true });
-    const r = await dialog.showMessageBox({ type: 'question', title: 'Clipboard Panel', buttons: ['Allow', 'Deny'], defaultId: 1, cancelId: 1, noLink: true,
+    const r = await dialog.showMessageBox({ type: 'question', title: 'WinEssentials', buttons: ['Allow', 'Deny'], defaultId: 1, cancelId: 1, noLink: true,
       message: `Allow ${browser} to fill your passwords?`,
-      detail: `The Clipboard Panel browser extension is asking to connect.\n\nOnly allow it if you just clicked Connect in the extension and it shows this code:\n\n      ${code}` });
+      detail: `The WinEssentials browser extension is asking to connect.\n\nOnly allow it if you just clicked Connect in the extension and it shows this code:\n\n      ${code}` });
     return r.response === 0;
   },
   onUnlock: () => { if (!(launcher && !launcher.isDestroyed() && launcher.isVisible())) toggleLauncher(); },
@@ -586,7 +600,7 @@ function setBrowserIntegration(on) {
     const bat = path.join(hostDir, 'host.bat');
     fs.writeFileSync(bat, `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${process.execPath}" "${unpacked('native-host.js')}" --pipe=${pipeName} %*\r\n`);
     const manifest = path.join(hostDir, HOST_NAME + '.json');
-    fs.writeFileSync(manifest, JSON.stringify({ name: HOST_NAME, description: 'Clipboard Panel password autofill', path: bat, type: 'stdio',
+    fs.writeFileSync(manifest, JSON.stringify({ name: HOST_NAME, description: 'WinEssentials password autofill', path: bat, type: 'stdio',
       allowed_origins: [`chrome-extension://${EXTENSION_ID}/`] }, null, 2));
     autofillServer.start();
     return Promise.all(Object.values(BROWSERS).map(b => reg(['add', `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`, '/ve', '/t', 'REG_SZ', '/d', manifest, '/f'])));
@@ -609,6 +623,30 @@ ipcMain.handle('vault-autofill-revoke', (_e, { id }) => {
   save();
   return autofillState();
 });
+// Wi-Fi link to the phone app (phone-link.js). Paired phones' keys are sealed with Windows DPAPI in data.json.
+const phoneLink = createPhoneLink({
+  vaultFile: path.join(dir, 'vault.json'),
+  mergeVault: text => vaultSvc.mergePhone(text),
+  devices: () => (data.settings.phones || []).flatMap(p => {
+    try { return [{ ...p, key: Buffer.from(safeStorage.decryptString(Buffer.from(p.key, 'base64')), 'base64') }]; } catch { return []; }
+  }),
+  saveDevices: list => {
+    data.settings.phones = list.map(p => ({ id: p.id, name: p.name, added: p.added, lastSeen: p.lastSeen || 0,
+      key: safeStorage.encryptString(p.key.toString('base64')).toString('base64') }));
+    save();
+  },
+});
+const phoneState = () => ({ enabled: !!data.settings.phoneSync, clip: data.settings.phoneClip !== false, ...phoneLink.state() });
+ipcMain.handle('vault-phone-clip', (_e, { enabled }) => { data.settings.phoneClip = !!enabled; save(); return phoneState(); });
+ipcMain.handle('vault-phone-state', () => phoneState());
+ipcMain.handle('vault-phone-set', (_e, { enabled }) => {
+  data.settings.phoneSync = !!enabled; save();
+  if (enabled) phoneLink.start(); else phoneLink.stop();
+  return phoneState();
+});
+ipcMain.handle('vault-phone-pair', () => { data.settings.phoneSync = true; save(); phoneLink.startPairing(); return phoneState(); });
+ipcMain.handle('vault-phone-cancel', () => { phoneLink.cancelPairing(); return phoneState(); });
+ipcMain.handle('vault-phone-remove', (_e, { id }) => { phoneLink.remove(String(id)); return phoneState(); });
 ipcMain.handle('vault-autofill-folder', () => { shell.openPath(extensionDir); clipboard.writeText(extensionDir); return {}; });
 
 // ---------- auto-update (GitHub Releases, see README) ----------
@@ -621,7 +659,7 @@ autoUpdater.on('update-available', i => setUpdate({ state: 'downloading', next: 
 autoUpdater.on('download-progress', p => setUpdate({ ...update, state: 'downloading', percent: Math.round(p.percent) }));
 autoUpdater.on('update-downloaded', i => {
   setUpdate({ state: 'ready', next: i.version });
-  tray?.displayBalloon({ title: 'Clipboard Panel update ready', content: `Version ${i.version} installs when you restart the app.` });
+  tray?.displayBalloon({ title: 'WinEssentials update ready', content: `Version ${i.version} installs when you restart the app.` });
 });
 autoUpdater.on('error', e => setUpdate({ state: 'error', message: String(e.message || e).split('\n')[0] }));
 const checkUpdates = () => { if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => {}); };
@@ -637,11 +675,12 @@ ipcMain.on('clear', () => {
   data.clips = data.clips.filter(x => x.pinned);
   save();
 });
-const PAGE_SETTINGS = ['max', 'position', 'hover', 'startup', 'vaultLock', 'clipClear', 'theme', 'vaultProtect'];
+const PAGE_SETTINGS = ['max', 'position', 'hover', 'startup', 'vaultLock', 'vaultLockWin', 'clipClear', 'theme', 'vaultProtect'];
 ipcMain.on('settings', (_e, patch) => {
   for (const k of PAGE_SETTINGS) if (patch && k in patch) data.settings[k] = patch[k];
   data.settings.max = Math.max(1, Math.min(500, parseInt(data.settings.max) || 30));
-  data.settings.vaultLock = Math.max(1, Math.min(240, parseInt(data.settings.vaultLock) || 5));
+  data.settings.vaultLock = Math.max(0, Math.min(240, parseInt(data.settings.vaultLock) || 0)); // 0 = never
+  data.settings.vaultLockWin = !!data.settings.vaultLockWin;
   data.settings.clipClear = Math.max(5, Math.min(300, parseInt(data.settings.clipClear) || 30));
   if (!['system', 'dark', 'light'].includes(data.settings.theme)) data.settings.theme = 'system';
   data.settings.vaultProtect = !!data.settings.vaultProtect;
@@ -679,7 +718,7 @@ app.whenReady().then(() => {
   win.on('blur', () => { if (!quitting && sticky && !menuOpen) hidePanel(); });
 
   tray = new Tray(trayIcon());
-  tray.setToolTip('Clipboard Panel');
+  tray.setToolTip('WinEssentials');
   tray.on('click', () => showPanel(undefined, true));
   const taken = registerHotkeys();
   // Another program already owns a hotkey (e.g. a launcher using Alt+Space): say so instead of failing silently.
@@ -688,7 +727,18 @@ app.whenReady().then(() => {
   applyStartup();
   checkUpdates();
   if (data.settings.autofill) setBrowserIntegration(true);
+  if (data.settings.phoneSync) phoneLink.start();
   setInterval(checkUpdates, 4 * 60 * 60 * 1000);
+  // Just installed or updated: open the panel so it's obvious the app is running and where it lives.
+  if (data.settings.lastVersion !== app.getVersion()) {
+    const first = !data.settings.lastVersion;
+    data.settings.lastVersion = app.getVersion(); save();
+    win.webContents.once('did-finish-load', () => setTimeout(() => {
+      showPanel(undefined, true);
+      tray.displayBalloon({ title: first ? 'WinEssentials is ready' : `WinEssentials updated to ${app.getVersion()}`,
+        content: `Touch the ${data.settings.position === 'top' ? 'top' : 'right'} edge of the screen or press Alt + C to open the panel. It lives in the tray.` });
+    }, 600));
+  }
   scanApps();
   setInterval(scanApps, 10 * 60 * 1000);
   setInterval(poll, 700);

@@ -86,7 +86,7 @@ textarea.field { height: auto; min-height: 90px; padding: 10px 12px; resize: ver
 .strength[data-s="4"] i { background: var(--ok); }
 
 /* ---------- app layout ---------- */
-#app { position: fixed; inset: 40px 0 0; display: grid; grid-template-columns: 236px 340px 1fr; }
+#app { position: fixed; inset: 40px 0 0; display: grid; grid-template-columns: 236px 340px 1fr; grid-template-rows: minmax(0, 1fr); } /* rows capped at the window: columns scroll inside instead of growing */
 #sidebar { background: var(--side); border-right: 1px solid var(--line2); overflow-y: auto; padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
 .nav-h { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
   color: var(--muted); padding: 14px 10px 6px; }
@@ -231,3 +231,5 @@ textarea.field { height: auto; min-height: 90px; padding: 10px 12px; resize: ver
   #sidebar .nav-h { padding: 10px 0 4px; border-top: 1px solid var(--line2); margin-top: 6px; }
   .d-wrap { padding: 24px 24px 36px; }
 }
+.sect { display: flex; justify-content: space-between; padding: 12px 10px 4px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.sect span { font-weight: 500; }

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One row of the autofill menu, styled like the browser extension's menu (content.js .card/.row/.tile/.foot). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+    android:background="@color/menu_bg">
+  <LinearLayout android:id="@+id/row" android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:orientation="horizontal" android:gravity="center_vertical" android:minHeight="52dp"
+      android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="8dp" android:paddingBottom="8dp">
+    <ImageView android:id="@+id/tile" android:layout_width="30dp" android:layout_height="30dp" android:layout_marginEnd="12dp"
+        android:scaleType="fitCenter" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+      <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+          android:singleLine="true" android:ellipsize="end" android:textSize="14sp" android:fontFamily="sans-serif-medium"
+          android:textColor="@color/menu_text" />
+      <TextView android:id="@+id/sub" android:layout_width="match_parent" android:layout_height="wrap_content"
+          android:singleLine="true" android:ellipsize="end" android:textSize="12.5sp" android:textColor="@color/menu_muted" />
+    </LinearLayout>
+  </LinearLayout>
+  <!-- .foot: the brand line under the menu -->
+  <LinearLayout android:id="@+id/foot" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+      android:visibility="gone">
+    <ImageView android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/menu_line" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+        android:gravity="center_vertical" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="8dp" android:paddingBottom="9dp">
+      <ImageView android:layout_width="14dp" android:layout_height="14dp" android:layout_marginEnd="6dp" android:src="@drawable/ic_key"
+          android:tint="@color/menu_muted" android:importantForAccessibility="no" />
+      <TextView android:id="@+id/brand" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+          android:singleLine="true" android:ellipsize="end" android:text="WinEssentials" android:textSize="12sp" android:textColor="@color/menu_muted" />
+      <TextView android:id="@+id/more" android:layout_width="wrap_content" android:layout_height="wrap_content"
+          android:textSize="12sp" android:fontFamily="sans-serif-medium" android:textColor="@color/accent" />
+    </LinearLayout>
+  </LinearLayout>
+</LinearLayout>

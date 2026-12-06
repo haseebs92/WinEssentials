@@ -240,7 +240,7 @@ function service(file, dialogs = {}, drive = fakeDrive()) {
     assert.strictEqual((await fresh.call('vault-unlock', { password: MASTER })).items.length, 2, 'new PC: restore then unlock with the backup password');
     assert.match((await fresh.call('vault-backup-install')).error, /already exists/);
     const junk = path.join(dir, 'junk.cpvault'); fs.writeFileSync(junk, '{"hello":1}');
-    assert.match((await service(path.join(dir, 'f2.json'), { open: async () => junk }).call('vault-backup-install')).error, /Clipboard Panel backup/);
+    assert.match((await service(path.join(dir, 'f2.json'), { open: async () => junk }).call('vault-backup-install')).error, /WinEssentials backup/);
     console.log('ok - encrypted backup, merge restore, new-PC restore, junk files refused');
 
     // ---- browser autofill: site matching, pairing, relay ----
@@ -289,6 +289,28 @@ function service(file, dialogs = {}, drive = fakeDrive()) {
     await srv.handle({ token: T1, type: 'unlock' });
     assert.strictEqual(asked.at(-1), 'unlock');
     console.log('ok - autofill pairing (approve / deny, hashed tokens), locked vault, wrong-site fill refused');
+
+    // "save password?" prompt: check, add, update with history, same-site + username matching, locked vault
+    await af.call('vault-unlock', { password: MASTER });
+    const sv = (type, url, username, password) => srv.handle({ token: T1, type, url, username, password });
+    assert.strictEqual((await sv('check', 'https://www.instagram.com/accounts/login/', 'me@x.com', 'Ig#1')).kind, 'new');
+    const added = await sv('save', 'https://www.instagram.com/accounts/login/', 'me@x.com', 'Ig#1');
+    assert.deepStrictEqual([added.saved, added.site], ['added', 'instagram.com']);
+    const ig = (await af.call('vault-get', { id: added.id })).item;
+    assert.deepStrictEqual([ig.title, ig.url, ig.username, ig.password], ['instagram.com', 'https://www.instagram.com', 'me@x.com', 'Ig#1']);
+    assert.strictEqual((await sv('check', 'https://instagram.com/', 'ME@x.com ', 'Ig#1')).kind, 'same', 'username match ignores case/spaces');
+    assert.strictEqual((await sv('check', 'https://instagram.com/', 'me@x.com', 'Ig#2')).kind, 'update');
+    assert.strictEqual((await sv('check', 'https://instagram.com/', 'other@x.com', 'Ig#1')).kind, 'new', 'another account on the same site');
+    assert.strictEqual((await sv('save', 'https://instagram.com/', 'me@x.com', 'Ig#2')).saved, 'updated');
+    const ig2 = (await af.call('vault-get', { id: added.id })).item;
+    assert.deepStrictEqual([ig2.password, ig2.history[0].password], ['Ig#2', 'Ig#1'], 'old password kept in history');
+    assert.strictEqual((await sv('check', 'https://instagram.com.evil.io/', 'me@x.com', 'Ig#2')).kind, 'new', 'look-alike site is a different site');
+    assert.strictEqual((await sv('save', 'file:///C:/x.html', 'a', 'b')).error, 'failed', 'only websites');
+    assert.strictEqual((await sv('save', 'https://a.com', 'a', '')).error, 'failed', 'empty password refused');
+    assert(af.events.includes('vault-changed'), 'vault window refreshes');
+    af.svc.lock();
+    assert.deepStrictEqual(await sv('save', 'https://a.com', 'a', 'b'), { status: 'locked' }, 'locked: nothing saved');
+    console.log('ok - save-login prompt: check new/same/update, add, update keeps history, locked vault');
 
     // native-host.js speaks the browser's framing and relays over a real named pipe
     const net = require('net'), { execFileSync } = require('child_process');
@@ -344,6 +366,19 @@ function service(file, dialogs = {}, drive = fakeDrive()) {
       await A.call('vault-sync'); await B.call('vault-sync');
       assert.strictEqual(cloud.uploads, ups, 'in-sync devices stop uploading');
 
+      // the phone app: edits a copy of the file (same key) and sends it back; the PC merges it
+      {
+        const pv = new Vault(path.join(dir, 'phone.json'));
+        fs.writeFileSync(pv.file, fs.readFileSync(path.join(dir, 'syncA.json')));
+        await pv.unlock(MASTER);
+        pv.data.items.push({ id: 'ph1', type: 'login', title: 'Spotify app', password: 'Sp#1', url: 'androidapp://com.spotify.music', updated: Date.now() + 5 });
+        pv.save();
+        const merged = JSON.parse(await A.svc.mergePhone(fs.readFileSync(pv.file, 'utf8')));
+        assert(!JSON.stringify(merged).includes('Spotify'), 'reply is still encrypted');
+        assert((await A.call('vault-list')).items.some(x => x.id === 'ph1'), 'PC has the phone item');
+        await assert.rejects(A.svc.mergePhone('{"v":2,"kdf":{"N":131072,"r":8,"p":1,"salt":"AAAAAAAAAAAAAAAAAAAAAA=="}}'), e => e.status === 409);
+      }
+
       // master password changed on A: B is asked for it once, then adopts it
       await A.call('vault-change', { current: MASTER, next: 'a brand new long passphrase' });
       const r = await B.call('vault-sync');
@@ -370,6 +405,87 @@ function service(file, dialogs = {}, drive = fakeDrive()) {
     assert.deepStrictEqual(normalize({ type: 'bogus', title: 'x' }).type, 'login');
     assert(!searchText(normalize({ type: 'login', title: 't', password: 'zzsecret' })).includes('zzsecret'));
     console.log('ok - generator options and strength scoring');
+
+    // phone link: pairing with the code (wrong code refused, 5 strikes), then an authenticated vault download
+    {
+      const crypto = require('crypto');
+      const { createPhoneLink } = require('./phone-link');
+      const vf = path.join(dir, 'phone-vault.json');
+      fs.writeFileSync(vf, '{"v":2}');
+      let list = [];
+      const link = createPhoneLink({ vaultFile: vf, devices: () => list.map(x => ({ ...x })), saveDevices: l => { list = l; }, port: 47399, mergeVault: async t => 'merged:' + t }); // not 47321: the installed app may be listening there
+      const url = p => 'http://127.0.0.1:' + link.PORT + p;
+      const post = (p, body) => fetch(url(p), { method: 'POST', body: JSON.stringify(body) }).then(async r => ({ status: r.status, ...(await r.json()) }));
+      const pair = async code => {
+        const me = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+        const pub = me.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+        const r = await post('/pair', { pub, name: 'Test phone' });
+        if (r.status !== 200) return r;
+        const shared = crypto.diffieHellman({ privateKey: me.privateKey, publicKey: crypto.createPublicKey({ key: Buffer.from(r.pub, 'base64'), format: 'der', type: 'spki' }) });
+        const key = Buffer.from(crypto.hkdfSync('sha256', shared, Buffer.from(code), 'winessentials-pair', 32));
+        const t = `${pub}|${r.pub}|${r.id}`;
+        const c = await post('/pair/confirm', { id: r.id, proof: crypto.createHmac('sha256', key).update('phone|' + t).digest('base64') });
+        if (c.status === 200) assert.strictEqual(c.proof, crypto.createHmac('sha256', key).update('pc|' + t).digest('base64'));
+        return { ...c, key, id: r.id };
+      };
+      link.start();
+      await new Promise(r => setTimeout(r, 100));
+      assert.strictEqual((await pair('000000')).status, 403); // not pairing
+      const { code } = link.startPairing().pairing;
+      const wrong = code === '123456' ? '654321' : '123456';
+      assert.strictEqual((await pair(wrong)).status, 403);
+      const ok = await pair(code);
+      assert.strictEqual(ok.status, 200);
+      assert.strictEqual(list.length, 1);
+      const get = (k, extra = {}) => { const t = Date.now(); return fetch(url('/vault'), { headers: { 'x-device': ok.id, 'x-time': String(t), 'x-auth': crypto.createHmac('sha256', k).update('GET /vault ' + t).digest('base64'), ...extra } }); };
+      const r1 = await get(ok.key);
+      assert.strictEqual(r1.status, 200);
+      assert.strictEqual(await r1.text(), '{"v":2}');
+      assert.strictEqual((await get(ok.key, { 'if-none-match': r1.headers.get('etag') })).status, 304);
+      assert.strictEqual((await get(crypto.randomBytes(32))).status, 401);
+      const tp = Date.now();
+      const up = await fetch(url('/vault'), { method: 'POST', body: 'PHONEFILE', headers: { 'x-device': ok.id, 'x-time': String(tp), 'x-auth': crypto.createHmac('sha256', ok.key).update('POST /vault ' + tp).digest('base64') } });
+      assert.strictEqual(await up.text(), 'merged:PHONEFILE');
+      const bad = await fetch(url('/vault'), { method: 'POST', body: 'x', headers: { 'x-device': ok.id, 'x-time': String(tp), 'x-auth': crypto.createHmac('sha256', ok.key).update('GET /vault ' + tp).digest('base64') } });
+      assert.strictEqual(bad.status, 401, 'a GET signature does not authorize a POST');
+      // shared clipboard: copied text arrives on the phone's event stream, encrypted with the clip key
+      const t0c = Date.now();
+      const stream = await fetch(url('/clip'), { headers: { 'x-device': ok.id, 'x-time': String(t0c), 'x-auth': crypto.createHmac('sha256', ok.key).update('GET /clip ' + t0c).digest('base64') } });
+      assert.strictEqual(stream.status, 200);
+      const reader = stream.body.getReader();
+      await reader.read(); // ": connected"
+      assert.strictEqual(link.pushClip('héllo from the PC'), 1);
+      const ev = new TextDecoder().decode((await reader.read()).value).match(/^data: ([^.]+)\.(\S+)\n\n$/);
+      const ck = Buffer.from(crypto.hkdfSync('sha256', ok.key, Buffer.alloc(0), 'winessentials-clip', 32));
+      const raw = Buffer.from(ev[2], 'base64');
+      const dc = crypto.createDecipheriv('aes-256-gcm', ck, Buffer.from(ev[1], 'base64'));
+      dc.setAuthTag(raw.subarray(raw.length - 16));
+      assert.strictEqual(JSON.parse(Buffer.concat([dc.update(raw.subarray(0, raw.length - 16)), dc.final()]).toString()).t, 'héllo from the PC');
+      assert.strictEqual(link.pushClip('', Buffer.from('PNGDATA')), 1);
+      const ev2 = new TextDecoder().decode((await reader.read()).value).match(/^data: ([^.]+)\.(\S+)\n\n$/);
+      const raw2 = Buffer.from(ev2[2], 'base64');
+      const dc2 = crypto.createDecipheriv('aes-256-gcm', ck, Buffer.from(ev2[1], 'base64'));
+      dc2.setAuthTag(raw2.subarray(raw2.length - 16));
+      assert.strictEqual(JSON.parse(Buffer.concat([dc2.update(raw2.subarray(0, raw2.length - 16)), dc2.final()]).toString()).img, Buffer.from('PNGDATA').toString('base64'));
+      await reader.cancel();
+      link.startPairing();
+      for (let i = 0; i < 5; i++) await pair(wrong);
+      assert.strictEqual(link.state().pairing, null); // five wrong codes end the pairing
+      link.stop();
+      console.log('ok - phone link pairing and vault download');
+    }
+
+    // ---- Tidy names: the site's own name, only when it matches the domain ----
+    {
+      const { pickName, plainName } = require('./vault-service');
+      assert.strictEqual(pickName('<title>Riot Games | Home</title>', 'accounts.riotgames.com'), 'Riot Games');
+      assert.strictEqual(pickName('<meta content="Epic Games" property="og:site_name"><title>Sign in</title>', 'accounts.epicgames.com'), 'Epic Games');
+      assert.strictEqual(pickName('<title>Code Avengers: Learn to code</title>', 'account.codeavengers.com'), 'Code Avengers');
+      assert.strictEqual(pickName('<title>Samsung pk | Mobile</title>', 'account.samsung.com'), 'Samsung');
+      assert.strictEqual(pickName('<title>Sign in - Account</title>', 'account.samsung.com'), '');
+      assert.strictEqual(plainName('www.daraz.com.pk'), 'Daraz');
+      console.log('ok - tidy names');
+    }
 
     console.log(`vault tests passed (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

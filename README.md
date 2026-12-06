@@ -1,6 +1,6 @@
 <div align="center">
 
-# Clipboard Panel
+# WinEssentials
 
 **Clipboard history, screenshots and instant search, one flick of the mouse away.**
 
@@ -40,11 +40,15 @@ Press **Alt + V** to open it (or use the tray menu), or **Ctrl + Shift + Space**
 
 Fills your logins into websites, and only on the site each login belongs to.
 
-1. In Clipboard Panel: **Password vault → Settings → Browser extension**, turn it on, and click **Open extension folder**.
+1. In WinEssentials: **Password vault → Settings → Browser extension**, turn it on, and click **Open extension folder**.
 2. In your browser, open `chrome://extensions` (or `edge://extensions` / `brave://extensions`), turn on **Developer mode**, click **Load unpacked**, and pick that folder.
-3. Click the padlock icon in the toolbar, press **Connect**, and approve the browser in Clipboard Panel (the codes must match).
+3. Click the padlock icon in the toolbar, press **Connect**, and approve the browser in WinEssentials (the codes must match).
 
-Then use the padlock icon, or press **Ctrl + Shift + L** on a login page.
+Then click into a username or password field and pick a login from the menu that appears under it. The padlock icon and **Ctrl + Shift + L** work too.
+
+When you sign in somewhere new, or with a changed password, the extension asks whether to save it to your vault (**Save**, **Not now** or **Never** for that site).
+
+After updating WinEssentials, click the reload button on the extension in `chrome://extensions` so the browser picks up the new version.
 
 ## Hotkeys
 
@@ -60,9 +64,20 @@ Then use the padlock icon, or press **Ctrl + Shift + L** on a login page.
 ## Install
 
 1. Go to the **[download page](https://github.com/haseebs92/WinEssentials/releases/latest)**.
-2. Download `Clipboard-Panel-Setup-<version>.exe` and run it. It installs in a few seconds without asking for admin rights.
+2. Download `WinEssentials-Setup-<version>.exe` and run it. It installs in a few seconds without asking for admin rights.
 3. If Windows says **"Windows protected your PC"**, click **More info → Run anyway**. This appears because the installer isn't code-signed.
 
-Clipboard Panel then runs from the system tray. Right-click the tray icon to quit.
+WinEssentials then runs from the system tray. Right-click the tray icon to quit.
 
 Requires Windows 10 or 11 (64-bit).
+
+## Android app
+
+Your vault on your phone, with autofill in apps and browsers, and a shared clipboard (text and images you copy on the PC are ready to paste on the phone).
+
+1. On the phone, open the **[download page](https://github.com/haseebs92/WinEssentials/releases/latest)** and download `WinEssentials-Android-<version>.apk`. Allow installing from your browser when Android asks.
+2. On the PC, open **Password vault → Settings → Phone → Connect phone**.
+3. In the app, tap **Connect to my PC** and type the 6-digit code. Both must be on the same Wi-Fi.
+4. Unlock with your master password. To fill passwords in other apps, open **⋮ → Autofill in other apps**.
+
+Edits made on the phone sync back to the PC. The vault stays encrypted with your master password in transit and on the phone. Requires Android 6 or newer.

@@ -1,0 +1,32 @@
+// WinEssentials for Android. Plain Java + framework views, no libraries: small APK, quick start, smooth on old phones.
+plugins { id 'com.android.application' version '9.0.0' }
+
+// Same Google OAuth client as the desktop app (gitignored, see gdrive.js), so both reach the same Drive app folder.
+def oauth = new groovy.json.JsonSlurper().parse(file('../google-oauth.json'))
+
+android {
+  namespace = 'com.winessentials.app'
+  compileSdk = 36
+  defaultConfig {
+    applicationId = 'com.winessentials.app'
+    minSdk = 23
+    targetSdk = 36
+    versionCode = 8
+    versionName = '0.3.5'
+    buildConfigField 'String', 'GOOGLE_ID', "\"${oauth.clientId}\""
+    // -Pinsecure: allow screenshots, for checking the design over adb. Never ship that build.
+    buildConfigField 'boolean', 'SECURE', project.hasProperty('insecure') ? 'false' : 'true'
+    buildConfigField 'String', 'GOOGLE_SECRET', "\"${oauth.clientSecret}\""
+  }
+  buildFeatures { buildConfig = true }
+  buildTypes {
+    release {
+      minifyEnabled = true
+      shrinkResources = true
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+      signingConfig = signingConfigs.debug // personal sideload build
+    }
+  }
+  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+  lint { abortOnError = false; checkReleaseBuilds = false }
+}

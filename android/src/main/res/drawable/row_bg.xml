@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- list row: rounded press highlight inset from the edges, like .row on the PC -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/hover">
+  <item android:id="@android:id/mask">
+    <inset android:insetLeft="8dp" android:insetRight="8dp"><shape><corners android:radius="10dp" /><solid android:color="#ffffffff" /></shape></inset>
+  </item>
+</ripple>

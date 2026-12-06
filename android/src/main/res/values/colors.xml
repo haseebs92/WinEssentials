@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same palette as the PC vault (vault.css :root), light -->
+<resources>
+  <color name="bg">#f4f6f9</color>
+  <color name="panel">#ffffff</color>
+  <color name="side">#eceff4</color>
+  <color name="hover">#e9edf3</color>
+  <color name="sel">#dfe9fb</color>
+  <color name="line">#dde2ea</color>
+  <color name="line2">#e8ecf1</color>
+  <color name="text">#18202b</color>
+  <color name="text2">#4a5565</color>
+  <color name="muted">#7a8494</color>
+  <color name="accent">#2f6fed</color>
+  <color name="accent2">#2a62d4</color>
+  <color name="accentSoft">#1f2f6fed</color>
+  <color name="danger">#d64545</color>
+  <color name="field">#f6f8fb</color>
+  <color name="ok">#1f9d63</color>
+  <!-- autofill menu: the browser extension menu colors (content.js) -->
+  <color name="menu_bg">#ffffff</color>
+  <color name="menu_text">#18202b</color>
+  <color name="menu_muted">#6b7686</color>
+  <color name="menu_line">#2e7f7f7f</color>
+</resources>
